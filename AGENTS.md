@@ -10,6 +10,28 @@ the server and is treated as the admin console; other machines on the LAN can lo
 read-only. There is **no package.json, no build step, no bundler/framework, no test suite, no
 linter, and no CI configuration** in this repo. Full behavioral details are in `README.md`.
 
+## Print-shop workflow and operator UX
+
+- The PC 1 operator handles many students/customers in sequence. Keep intake and printing
+  quick, obvious, and low-click; avoid adding steps that make the operator manage each PDF
+  separately when a whole customer batch can be handled together.
+- A batch represents one customer and can contain multiple PDFs. A new drop creates a new
+  customer batch; more files can be added to an existing batch. Uploading files does not
+  start printing. The prominent batch **PRINT** action queues all of that batch's `new`
+  files to the selected available printer in one action.
+- Copies, orientation, and duplex are set per file while its status is `new`. Preserve
+  those settings when printing a batch; do not silently apply one file's settings to the
+  other files.
+- Printing is explicit: files move from `new` to `waiting` only after a print action, then
+  the dispatcher sends waiting files to an idle printer (`sending`, then `sent`). A failed
+  print returns the file to `new` with an error. `sent` means the print call completed (or
+  simulated printing marked it complete), not that paper output was independently verified.
+- Preserve the large, clear Vietnamese-first interface, English switch, and status labels
+  that use both color and words. Do not rely on color alone for queue states or errors.
+- Keep current behavior distinct from future ideas: customer batches and PDFs are managed
+  by the PC 1 operator; other LAN clients are read-only in the UI. Do not imply that
+  students have individual accounts, direct self-service access, or payment processing.
+
 ## Layout
 
 ```
@@ -37,11 +59,20 @@ REAL_PRINT=1 node server.mjs # real printing (Windows only; needs `npm i pdf-to-
 ```
 
 There are no automated tests. Validate changes manually:
-- Start the server and load `http://localhost:3000` (recognized as admin/localhost).
-- Drop a PDF on the top area, set copies/orientation/duplex, print, and watch `/state`
-  (poll every 2s in the UI) reflect status transitions `new → waiting → sending → sent`.
-- Starting the server resets statuses in `queue.db`, which may hold real customer data. To test,
-  copy `server.mjs` and `index.html` to a temp directory and run them there.
+- Never start the server from the repository root for testing: it opens `queue.db` and resets
+  `waiting`/`sending` files to `new` on startup. That database and the PDFs in `uploads/` may
+  contain customer data.
+- For manual checks, copy only the needed application files (such as `server.mjs` and
+  `index.html`) into an isolated temporary directory and run there. Let it create a fresh
+  database/uploads directory, and use synthetic PDFs and customer names; do not copy the
+  repository's `queue.db` or uploaded PDFs into the test directory.
+- Use simulated printing, not `REAL_PRINT=1`, for workflow checks. Exercise a synthetic
+  multi-file customer batch, set per-file copies/orientation/duplex, press the batch PRINT
+  action once, and watch `/state` reflect `new → waiting → sending → sent`.
+- Treat `queue.db` and `uploads/*.pdf` as potentially sensitive customer records even though
+  they are currently tracked in git. Do not read out, copy, attach, publish, or include their
+  contents, customer names, or identifying metadata in documentation, examples, logs, tests,
+  commits, or releases. Do not change their tracking as part of documentation work.
 - If you change printer logic, remember it's effectively untestable off Windows except through
   the two hardcoded demo printers (`Demo printer A`/`Demo printer B`) used on non-Windows
   platforms — real polling only runs when `process.platform === 'win32'`.
