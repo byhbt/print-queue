@@ -14,7 +14,10 @@ button.on{background:#1d4ed8;border-color:#1d4ed8;color:#fff;font-weight:700}
 .danger{color:#b91c1c;border-color:#b91c1c}
 .drop{display:block;border:4px dashed #15803d;border-radius:16px;background:#ecfdf3;padding:18px 16px;margin:10px 0;text-align:center;cursor:pointer;font-size:1.5rem;font-weight:700}
 .drop small{display:block;font-size:1rem;font-weight:400;margin-top:6px}
-#customer{width:100%;max-width:460px}#price{width:120px}
+#customer{display:block;width:100%;max-width:460px;margin-top:6px}#price{width:120px}
+.panel{--head:#344054;background:#e4e7ec;border:3px solid var(--head);border-radius:16px;margin:20px 0}.panel.add{--head:#15803d;background:#fff}
+.panel>h2{background:var(--head);color:#fff;padding:10px 16px;border-radius:12px 12px 0 0}.body{padding:12px 16px}
+label[for]{font-weight:700}
 section{background:#fff;border:2px solid #d0d5dd;border-left:14px solid #667085;border-radius:12px;padding:14px;margin:14px 0}
 section.over,.drop.over{background:#d1fadf}section.flash{box-shadow:0 0 0 5px #1d4ed8}
 .new{--c:#475467}.waiting{--c:#b45309}.sending{--c:#1d4ed8}.done{--c:#15803d}.problem{--c:#b91c1c}
@@ -38,12 +41,21 @@ details summary{display:inline-flex;align-items:center;min-height:48px;padding:0
   <div id="errors" role="alert"></div><p id="notice" hidden></p>
 </div></header>
 <main>
-  <div id="quick" hidden>
-    <label class="drop" id="drop"><span id="dropTitle"></span><small id="dropHint"></small><input id="pick" type="file" accept=".pdf" multiple hidden></label>
-    <input id="customer" maxlength="80">
+  <div class="panel add" id="quick" role="region" aria-labelledby="quickTitle" hidden>
+    <h2 id="quickTitle"></h2>
+    <div class="body">
+      <label for="customer" id="customerLabel"></label>
+      <input id="customer" maxlength="80">
+      <label class="drop" id="drop"><span id="dropTitle"></span><small id="dropHint"></small><input id="pick" type="file" accept=".pdf" multiple hidden></label>
+    </div>
   </div>
-  <nav class="row tabs" style="margin-top:14px"><button id="tabNew"></button><button id="tabDone"></button></nav>
-  <div id="list"></div>
+  <div class="panel" role="region" aria-labelledby="listTitle">
+    <h2 id="listTitle"></h2>
+    <div class="body">
+      <nav class="row tabs"><button id="tabNew"></button><button id="tabDone"></button></nav>
+      <div id="list"></div>
+    </div>
+  </div>
   <details id="settings"><summary id="settingsTitle"></summary>
     <label><span id="priceLabel"></span> <input id="price" type="number" min="0" value="300"> <span id="currency"></span></label>
     <button id="add"></button>
@@ -55,7 +67,7 @@ const T = {
     title: 'Hàng chờ in', test: 'Chế độ thử: không in ra giấy', real: 'Đang in thật', viewOnly: 'Chỉ xem (in ở máy chính)',
     printer: 'Máy in:', ready: 'Sẵn sàng', noPrinter: 'Không có máy in nào dùng được. Kiểm tra máy in.',
     drop: '📄 Kéo tệp PDF vào đây, hoặc bấm để chọn', dropHint: 'Mỗi lần thả là một khách mới. Chưa in cho đến khi bấm nút IN.',
-    customer: 'Tên khách (không bắt buộc)', guest: 'Khách', queue: 'Cần làm', finished: 'Đã xong',
+    newCustomer: '➕ Khách mới', customers: '📋 Danh sách khách', customer: 'Tên khách (không bắt buộc)', guest: 'Khách', queue: 'Cần làm', finished: 'Đã xong',
     emptyQueue: 'Không có khách nào đang chờ.', emptyDone: 'Chưa có đơn nào xong.',
     new: '● Chưa in', waiting: '⏳ Đang chờ', sending: '🖨 Đang in', done: '✓ Xong', problem: '⚠ Có lỗi',
     files: (n) => n + ' tệp', pages: (n) => n + ' trang', uploading: '⏳ Đang tải tệp…', noFiles: 'Chưa có tệp',
@@ -79,7 +91,7 @@ const T = {
     title: 'Print queue', test: 'Test mode: nothing is printed', real: 'Real printing is ON', viewOnly: 'View only (print on PC 1)',
     printer: 'Printer:', ready: 'Ready', noPrinter: 'No printer is available. Check the printer.',
     drop: '📄 Drop PDF files here, or click to choose', dropHint: 'Each drop is a new customer. Nothing prints until you press PRINT.',
-    customer: 'Customer name (optional)', guest: 'Customer', queue: 'To do', finished: 'Done',
+    newCustomer: '➕ New customer', customers: '📋 Customer list', customer: 'Customer name (optional)', guest: 'Customer', queue: 'To do', finished: 'Done',
     emptyQueue: 'No customers waiting.', emptyDone: 'Nothing finished yet.',
     new: '● Not printed', waiting: '⏳ Waiting', sending: '🖨 Printing', done: '✓ Done', problem: '⚠ Problem',
     files: (n) => n + (n === 1 ? ' file' : ' files'), pages: (n) => n + (n === 1 ? ' page' : ' pages'), uploading: '⏳ Adding files…', noFiles: 'No files yet',
@@ -214,7 +226,9 @@ function render() {
   $('quick').hidden = $('settings').hidden = !admin;
   $('dropTitle').textContent = t('drop');
   $('dropHint').textContent = t('dropHint');
-  $('customer').placeholder = t('customer');
+  $('quickTitle').textContent = t('newCustomer');
+  $('listTitle').textContent = t('customers');
+  $('customerLabel').textContent = t('customer');
   $('settingsTitle').textContent = t('settings');
   $('priceLabel').textContent = t('price');
   $('currency').textContent = t('currency');

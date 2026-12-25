@@ -12,8 +12,10 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
 - The screen is in Vietnamese by default, with an English switch; the choice is remembered in the
   browser. Each customer card has a large color-and-text status: not printed, waiting, printing,
   done, or problem.
+- The page has two sections, "New customer" (PC 1 only) and "Customer list" (the To do / Done
+  tabs and customer cards).
 - The admin can:
-  - drop (or pick) PDF files in the large area at the top to create a new customer; the name is
+  - drop (or pick) PDF files in the "New customer" section to create a new customer; the name is
     optional (unnamed customers are numbered). Nothing prints until the Print button is pressed.
   - drop files onto a customer card (or use "Add files") to add to that customer
   - set copies, orientation and duplex (1-sided / 2-sided) per file before printing
