@@ -19,12 +19,14 @@ index.html         Entire frontend: inline <style> + inline <script>, no separat
 start.bat          Windows launcher, simulated printing; `npm i pdf-lib` if missing.
 start-real.bat      Windows launcher, real printing; `npm i pdf-lib pdf-to-printer`, sets
                     REAL_PRINT=1.
-uploads/            Runtime data: uploaded PDFs as <uuid>.pdf. Not meant to be committed.
-queue.db            Runtime data: SQLite database file. Not meant to be committed.
+uploads/            Runtime data: uploaded PDFs as <uuid>.pdf. Currently committed to git.
+queue.db            Runtime data: SQLite database file. Currently committed to git.
 ```
 
-Only `README.md`/`AGENTS.md` (and whatever the user explicitly commits) should be treated as
-source of truth in git — check `git ls-files` before assuming any other file is tracked.
+All of the above (`server.mjs`, `index.html`, the `.bat` scripts, `queue.db`, and `uploads/*.pdf`)
+are tracked in git, including `queue.db` and the sample PDFs under `uploads/` — don't assume
+they're generated/gitignored artifacts; check `git ls-files` before changing how they're
+tracked.
 
 ## How to run / verify changes
 
@@ -88,10 +90,13 @@ There are no automated tests. Validate changes manually:
 - "Admin" access is determined per-request in `server.mjs` by checking the request's remote
   address is loopback (`127.0.0.1`/`::1`) **and** the `Host` header is `localhost`/`127.0.0.1`.
   This is intentionally simple (trusts "only the machine running the server can be admin") — it
-  is not real authentication. All mutating endpoints (`/upload`, `/batch`, `/action`) also require
-  an `x-app: 1` header as a lightweight anti-CSRF guard. Be careful not to weaken either check
-  when touching routing code, and don't assume this is a substitute for real auth if asked to
-  change the network-exposure model.
+  is not real authentication, and it is **only enforced on `/action` and `GET /file/:id`**.
+  `/batch` and `/upload` only require an `x-app: 1` header (a lightweight anti-CSRF guard, not an
+  admin check), so any client on the LAN can create batches and upload files directly via the API
+  even though the UI hides those controls unless it believes itself to be admin. Be careful not
+  to weaken any of these checks when touching routing code, and don't assume `/batch`/`/upload`
+  are admin-restricted if asked to change the network-exposure model — if that's the intent, the
+  `admin` check needs to be added to them.
 - `/action` is the single mutation endpoint for all queue operations; it's a plain
   `if/else if` chain keyed on `action` in the `act()` function. Follow that pattern for new
   actions rather than adding new endpoints.

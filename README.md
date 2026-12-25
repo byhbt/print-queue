@@ -65,8 +65,8 @@ index.html         Static frontend (served at "/"), polls /state and renders the
 start.bat          Windows launcher for simulated printing (installs pdf-lib if missing)
 start-real.bat      Windows launcher for real printing (installs pdf-lib + pdf-to-printer,
                     sets REAL_PRINT=1)
-uploads/            Uploaded PDFs, stored as <uuid>.pdf (created at runtime)
-queue.db            SQLite database file (created at runtime)
+uploads/            Uploaded PDFs, stored as <uuid>.pdf (runtime data, currently committed)
+queue.db            SQLite database file (runtime data, currently committed)
 ```
 
 ## Setup
@@ -103,10 +103,13 @@ dependencies automatically and then launch the server:
 Once running, the server listens on port `3000`:
 
 - On PC 1 (the machine running the server), open **http://localhost:3000** — this is the only
-  client recognized as "admin" (based on connecting from `localhost`/loopback), so it's the only
-  one that can create batches, upload files, and control printing.
+  client recognized as "admin" (based on connecting from `localhost`/loopback), which is required
+  to control printing (`/action`) and view/download uploaded PDFs (`/file/:id`).
 - From any other machine on the same network, open `http://<PC-1's-LAN-IP>:3000` (the server
-  prints this address to the console on startup) to get a read-only view of the queue.
+  prints this address to the console on startup) to get a read-only view of the queue — note,
+  however, that the API does not actually restrict who can create batches or upload files (see
+  "API overview" below), so any client on the network can call those endpoints directly even
+  though the UI only exposes them when it believes itself to be admin.
 
 ## Build / test
 
@@ -127,5 +130,8 @@ All endpoints are served by `server.mjs` directly (no router/framework):
 | `POST` | `/upload?batch=&name=` | Uploads a PDF (raw request body, max 100 MB) |
 | `POST` | `/action` | Performs a queue action; JSON body `{ action, id, printer, orient, duplex }` with `action` one of `print`, `printAll`, `stop`, `again`, `set`, `urgent`, `later`, `removeFile`, `removeBatch` |
 
-Mutating requests (`/upload`, `/action`, and `/batch`) require an `x-app: 1` header, and `/action`
-and `/file/:id` additionally require the request to come from the recognized admin client.
+All mutating requests (`/upload`, `/action`, and `/batch`) require an `x-app: 1` header. Only
+`/action` and `GET /file/:id` additionally require the request to come from the recognized admin
+client (loopback address + `localhost` host header) — `/batch` and `/upload` do **not** check
+`admin`, so any client on the LAN that sends the `x-app` header can create batches and upload
+files, not just PC 1.
