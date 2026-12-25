@@ -1,0 +1,105 @@
+# AGENTS.md
+
+Guidance for AI coding agents (and humans) working in this repository.
+
+## Project overview
+
+`print-queue` is a tiny LAN print-queue manager for a print shop, built as a single Node.js
+server (`server.mjs`) plus a single static HTML page (`index.html`). One machine ("PC 1") runs
+the server and is treated as the admin console; other machines on the LAN can load the same page
+read-only. There is **no package.json, no build step, no bundler/framework, no test suite, no
+linter, and no CI configuration** in this repo. Full behavioral details are in `README.md`.
+
+## Layout
+
+```
+server.mjs        Entire backend: HTTP server, SQLite schema/queries, printer polling + job
+                   dispatch loop, request routing/handlers (no router library).
+index.html         Entire frontend: inline <style> + inline <script>, no separate JS/CSS files.
+start.bat          Windows launcher, simulated printing; `npm i pdf-lib` if missing.
+start-real.bat      Windows launcher, real printing; `npm i pdf-lib pdf-to-printer`, sets
+                    REAL_PRINT=1.
+uploads/            Runtime data: uploaded PDFs as <uuid>.pdf. Not meant to be committed.
+queue.db            Runtime data: SQLite database file. Not meant to be committed.
+```
+
+Only `README.md`/`AGENTS.md` (and whatever the user explicitly commits) should be treated as
+source of truth in git — check `git ls-files` before assuming any other file is tracked.
+
+## How to run / verify changes
+
+```bash
+npm install pdf-lib          # required; no package.json tracks this
+node server.mjs              # simulated printing, listens on :3000
+REAL_PRINT=1 node server.mjs # real printing (Windows only; needs `npm i pdf-to-printer`)
+```
+
+There are no automated tests. Validate changes manually:
+- Start the server and load `http://localhost:3000` (recognized as admin/localhost).
+- Create a batch, drag/drop a PDF, toggle orientation/duplex, print, and watch `/state`
+  (poll every 2s in the UI) reflect status transitions `new → waiting → sending → sent`.
+- If you change printer logic, remember it's effectively untestable off Windows except through
+  the two hardcoded demo printers (`Demo printer A`/`Demo printer B`) used on non-Windows
+  platforms — real polling only runs when `process.platform === 'win32'`.
+
+## Requirements / environment gotchas
+
+- **Needs a Node.js version that ships `node:sqlite`'s `DatabaseSync`** (Node 22.5+; stable
+  since Node 23). Don't assume older Node runtimes work.
+- **No `package.json` exists.** Dependencies (`pdf-lib`, and optionally `pdf-to-printer`) are
+  expected to be installed ad hoc — the `.bat` scripts do `npm i pdf-lib` /
+  `npm i pdf-to-printer` on demand by checking for their folders under `node_modules`. If you add
+  a new dependency, update both `.bat` scripts' install checks (and consider whether a
+  `package.json` is now warranted — but don't add one unprompted, since the project currently
+  works without it).
+- `pdf-to-printer` is loaded with a dynamic `await import('pdf-to-printer')`, gated on
+  `process.env.REAL_PRINT === '1'`, so the app must keep working (simulated) when that package is
+  not installed at all.
+- Printer polling (`Get-Printer`/`Get-PrintJob` via `execFile('powershell.exe', ...)`) is
+  Windows-only and guarded by `process.platform === 'win32'`; don't assume it runs elsewhere.
+
+## Code conventions actually used here
+
+- **ES modules**, `.mjs` extension, top-level `await` used freely (e.g. the conditional
+  `pdf-to-printer` import).
+- Semicolons used consistently; single quotes for strings.
+- Prefer `const`; use arrow functions for small/local helpers (`run`, `all`, `pdfPath`, `send`,
+  `printerList`, etc.) defined close to first use rather than extracted into separate files.
+- Very terse, single-letter/short parameter names are the norm in hot paths (e.g. `f` for a file
+  row, `p` for a printer, `b` for a batch, `a` for args) — matches the existing dense style;
+  don't feel obligated to rename to fully descriptive names when making small edits, but keep
+  intent clear with a comment if a change isn't obvious.
+- SQL is written as inline template/plain strings passed straight to `db.prepare(...).run(...)`/
+  `.all(...)` — no ORM, no query builder, no migrations system. If you need a schema change, add
+  it to the `CREATE TABLE IF NOT EXISTS` / follow-up `exec()` block at the top of `server.mjs` in
+  a way that's safe to re-run against an existing `queue.db` (e.g. `ALTER TABLE ... ADD COLUMN`
+  guarded appropriately, since SQLite doesn't support `IF NOT EXISTS` for columns the same way).
+- Comments are sparse and used only to explain *why*, not *what* (e.g. "nothing prints by
+  surprise after a restart", "open to left: flip on the long edge..."). Follow that density —
+  don't add verbose comments restating code.
+- The frontend (`index.html`) uses small helper functions (`$`, `el`, `button`, `choose`) instead
+  of a templating library; new UI should follow the same direct-DOM-manipulation style rather
+  than introducing a framework.
+- No React/JSX, no CSS framework — styling is a single inline `<style>` block with short,
+  utility-ish class names (`.drop`, `.free`, `.busy`, `.on`).
+
+## Architecture / security notes
+
+- "Admin" access is determined per-request in `server.mjs` by checking the request's remote
+  address is loopback (`127.0.0.1`/`::1`) **and** the `Host` header is `localhost`/`127.0.0.1`.
+  This is intentionally simple (trusts "only the machine running the server can be admin") — it
+  is not real authentication. All mutating endpoints (`/upload`, `/batch`, `/action`) also require
+  an `x-app: 1` header as a lightweight anti-CSRF guard. Be careful not to weaken either check
+  when touching routing code, and don't assume this is a substitute for real auth if asked to
+  change the network-exposure model.
+- `/action` is the single mutation endpoint for all queue operations; it's a plain
+  `if/else if` chain keyed on `action` in the `act()` function. Follow that pattern for new
+  actions rather than adding new endpoints.
+- The job dispatch loop (`setInterval(..., 1000)`) sends at most one waiting file per idle
+  printer per tick, gated by a `lastSent`/`polledAt` timestamp check to avoid racing the 5-second
+  Windows printer poll. Any change to polling/dispatch timing should preserve that ordering
+  guarantee (don't double-dispatch to a printer that's already mid-job).
+- On every server start, any file left in `waiting`/`sending` status is reset to `new` — this is
+  intentional (jobs should never silently resume after a crash/restart) and should be preserved.
+- PDFs are addressed purely by their generated UUID (`<uuid>.pdf` under `uploads/`); there's no
+  path traversal risk from filenames since `name` is only used for display, not file paths.
