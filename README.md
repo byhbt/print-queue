@@ -1,2 +1,131 @@
 # print-queue
-Manage the printing order
+
+A small LAN print-queue manager for a print shop. One computer ("PC 1") runs the server and
+acts as the admin: it manages printers, batches, and jobs. Any other computer on the same
+network ("PC 2", etc.) can open the same page in a browser to see the queue status (read-only).
+
+## What it does
+
+- Customers' print jobs are grouped into **batches** (a customer name + a set of uploaded PDFs).
+- Each file in a batch tracks its page count, orientation (portrait/landscape), duplex mode,
+  status (`new` → `waiting` → `sending` → `sent`), assigned printer, and any error.
+- The admin can:
+  - create a new batch for a customer
+  - drag-and-drop (or pick) PDF files into a batch
+  - set orientation and duplex (1-sided / 2-sided) per file before printing
+  - print a single file or an entire batch to a chosen printer
+  - stop a batch that is currently printing, or send a finished batch back to "new"
+  - reorder batches ("Urgent" / "Later")
+  - delete a file or an entire batch
+- Jobs are dispatched automatically: once a file is marked `waiting`, the server sends it to the
+  assigned printer as soon as that printer is idle (its Windows print queue is empty).
+- A live, read-only price estimate (pages × price-per-page) is shown per batch; the price per
+  page is editable and remembered in the browser via `localStorage`.
+- On startup, any file left in `waiting`/`sending` state is reset to `new`, so nothing resumes
+  printing by surprise after a restart.
+
+### Printing modes
+
+- **Simulated printing (default):** files are just marked `sent` without being sent to any real
+  printer. Useful for trying out the UI/workflow without touching hardware.
+- **Real printing:** set the environment variable `REAL_PRINT=1` before starting the server. This
+  requires the optional [`pdf-to-printer`](https://www.npmjs.com/package/pdf-to-printer) package
+  and only works on Windows, since actual printing goes through it.
+
+### Printer discovery
+
+- On Windows, the server polls the system's printers every 5 seconds via PowerShell
+  (`Get-Printer` / `Get-PrintJob`), filters out virtual printers (OneNote, Adobe PDF, "Print to
+  PDF", XPS, fax), and reports a printer as available unless its status matches a known "bad"
+  state (offline, paper jam/out, door open, out of toner, paused, needing attention, etc.).
+- On other platforms, printer polling is skipped and two demo printers are shown instead (one
+  available, one offline) so the UI can still be exercised.
+
+## Tech stack
+
+- **Server:** plain Node.js (`node:http`), no web framework.
+- **Database:** SQLite via Node's built-in [`node:sqlite`](https://nodejs.org/api/sqlite.html)
+  module (`DatabaseSync`) — no external database driver. **Requires a recent Node.js version
+  that ships `node:sqlite`** (Node 22.5+, stable since Node 23; this project was built/tested
+  against Node 26).
+- **PDF handling:** [`pdf-lib`](https://www.npmjs.com/package/pdf-lib) to read PDF page counts on
+  upload.
+- **Real printing (optional):** [`pdf-to-printer`](https://www.npmjs.com/package/pdf-to-printer),
+  loaded dynamically only when `REAL_PRINT=1` (Windows only).
+- **Frontend:** a single static `index.html` with inline vanilla JavaScript — no framework,
+  bundler, or build step. It polls `GET /state` every 2 seconds and re-renders the page.
+
+There is no `package.json` in this repository; dependencies are installed ad hoc (see below).
+
+## Project structure
+
+```
+server.mjs        Node HTTP server: batches/files API, SQLite storage, printer polling/dispatch
+index.html         Static frontend (served at "/"), polls /state and renders the queue UI
+start.bat          Windows launcher for simulated printing (installs pdf-lib if missing)
+start-real.bat      Windows launcher for real printing (installs pdf-lib + pdf-to-printer,
+                    sets REAL_PRINT=1)
+uploads/            Uploaded PDFs, stored as <uuid>.pdf (created at runtime)
+queue.db            SQLite database file (created at runtime)
+```
+
+## Setup
+
+This repo has no `package.json`/lockfile, so install the dependencies manually (or let the
+`.bat` scripts do it for you on Windows — see below):
+
+```bash
+npm install pdf-lib
+# only needed on Windows if you want real printing:
+npm install pdf-to-printer
+```
+
+## Running
+
+Simulated printing (safe to run anywhere, nothing is sent to a real printer):
+
+```bash
+node server.mjs
+```
+
+Real printing (Windows only, actually sends jobs to installed printers):
+
+```bash
+REAL_PRINT=1 node server.mjs
+```
+
+On Windows you can instead double-click one of the provided scripts, which install missing
+dependencies automatically and then launch the server:
+
+- `start.bat` — simulated printing
+- `start-real.bat` — real printing (sets `REAL_PRINT=1`)
+
+Once running, the server listens on port `3000`:
+
+- On PC 1 (the machine running the server), open **http://localhost:3000** — this is the only
+  client recognized as "admin" (based on connecting from `localhost`/loopback), so it's the only
+  one that can create batches, upload files, and control printing.
+- From any other machine on the same network, open `http://<PC-1's-LAN-IP>:3000` (the server
+  prints this address to the console on startup) to get a read-only view of the queue.
+
+## Build / test
+
+There is no build step and no automated test suite, linter, or CI configuration in this
+repository. Verify changes manually by running the server and exercising the UI/API (see
+"Running" above).
+
+## API overview
+
+All endpoints are served by `server.mjs` directly (no router/framework):
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/` | Serves `index.html` |
+| `GET` | `/state` | Returns current batches/files, printer list, admin flag, and real-printing flag as JSON |
+| `GET` | `/file/:id` | Returns a PDF file (admin/localhost only) |
+| `POST` | `/batch?customer=` | Creates a new batch |
+| `POST` | `/upload?batch=&name=` | Uploads a PDF (raw request body, max 100 MB) |
+| `POST` | `/action` | Performs a queue action; JSON body `{ action, id, printer, orient, duplex }` with `action` one of `print`, `printAll`, `stop`, `again`, `set`, `urgent`, `later`, `removeFile`, `removeBatch` |
+
+Mutating requests (`/upload`, `/action`, and `/batch`) require an `x-app: 1` header, and `/action`
+and `/file/:id` additionally require the request to come from the recognized admin client.

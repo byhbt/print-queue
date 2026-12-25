@@ -1,0 +1,134 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Print queue</title>
+<style>body{font-family:system-ui;max-width:900px;margin:24px auto;padding:0 16px}
+.drop{display:block;border:2px dashed #888;border-radius:10px;padding:32px;text-align:center;cursor:pointer}
+.drop.over{background:#e6f4ec;border-color:#1a7f4b}
+table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #ddd;padding:8px;text-align:left}
+button,select{font:inherit;margin-right:4px}.free{color:#1a7f4b}.busy{color:#b45309}#error{color:#b91c1c;position:sticky;top:0;background:#fff}section{border:1px solid #ccc;border-radius:10px;padding:12px;margin:12px 0}.drop{padding:10px}nav button.on{font-weight:700}input[type=text],input:not([type]){font:inherit}</style>
+<h1>Print queue</h1>
+<p id="mode"></p><p id="error"></p>
+<ul id="printers"></ul>
+<p><input id="customer" placeholder="Customer name"> <button id="add">New batch</button>
+ Price per page <input id="price" type="number" value="300" style="width:90px"> VND</p>
+<nav><button id="tabNew">New batches</button><button id="tabDone">Printed batches</button></nav>
+<div id="list"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, parent) => { const e = document.createElement(tag); e.textContent = text; parent?.append(e); return e; };
+let done = false, shown = '', state;
+const chosen = {}; // printer picked per batch
+try { $('price').value = localStorage.getItem('price') || 300; } catch {}
+
+async function post(url, data) {
+  const res = await fetch(url, { method: 'POST', headers: { 'x-app': '1' }, body: data });
+  const json = await res.json();
+  if (!res.ok) throw new Error(json.error);
+  return json;
+}
+async function attempt(fn) {
+  $('error').textContent = '';
+  try { await fn(); } catch (e) { $('error').textContent = e.message; }
+  refresh(true);
+}
+const act = (data) => attempt(() => post('/action', JSON.stringify(data)));
+const upload = (batch, list) => attempt(async () => {
+  for (const f of list) await post('/upload?batch=' + batch + '&name=' + encodeURIComponent(f.name), f);
+});
+const button = (label, parent, fn) => (el('button', label, parent).onclick = fn);
+function choose(parent, options, value, onchange) {
+  const s = el('select', '', parent);
+  for (const [v, label] of options) el('option', label, s).value = v;
+  s.value = value;
+  s.onchange = () => onchange(s.value);
+  return s;
+}
+
+function render() {
+  const { admin, real, batches, printers } = state;
+  $('mode').textContent = real ? 'Real printing is ON' : 'Test mode: nothing is sent to a printer';
+  $('tabNew').className = done ? '' : 'on';
+  $('tabDone').className = done ? 'on' : '';
+  $('printers').replaceChildren();
+  for (const p of printers) el('li', p.name + ': ' + (p.available ? 'available' : 'unavailable (' + p.status + ')'), $('printers')).className = p.available ? 'free' : 'busy';
+  $('list').replaceChildren();
+  const usable = printers.filter((p) => p.available).map((p) => p.name);
+  const isDone = (b) => b.files.length > 0 && b.files.every((f) => f.status === 'sent');
+  for (const b of batches.filter((b) => isDone(b) === done)) {
+    const box = el('section', '', $('list'));
+    const pages = b.files.reduce((n, f) => n + f.pages, 0);
+    el('h3', b.customer + ': ' + b.files.length + ' files, ' + pages + ' pages, ' + (pages * $('price').value).toLocaleString('en-US') + ' VND', box);
+    const printer = () => (usable.includes(chosen[b.id]) ? chosen[b.id] : usable[0]);
+    if (admin) {
+      choose(box, usable.map((n) => [n, n]), printer(), (v) => (chosen[b.id] = v));
+      if (done) button('Move back to new', box, () => act({ action: 'again', id: b.id }));
+      else {
+        button('Print all', box, () => act({ action: 'printAll', id: b.id, printer: printer() }));
+        if (b.files.some((f) => f.status === 'waiting')) button('Stop', box, () => act({ action: 'stop', id: b.id }));
+        button('Urgent', box, () => act({ action: 'urgent', id: b.id }));
+        button('Later', box, () => act({ action: 'later', id: b.id }));
+      }
+      button('Delete batch', box, () => act({ action: 'removeBatch', id: b.id }));
+    }
+    const table = el('table', '', box);
+    for (const f of b.files) {
+      const tr = el('tr', '', table);
+      const name = el('td', '', tr);
+      if (admin) Object.assign(el('a', f.name, name), { href: '/file/' + f.id, target: '_blank' });
+      else name.textContent = f.name;
+      el('td', f.pages + ' pages', tr);
+      el('td', f.error || { new: 'New', waiting: 'Waiting for ' + f.printer, sending: 'Sending', sent: 'Sent to ' + f.printer }[f.status], tr);
+      const cell = el('td', '', tr);
+      if (!admin || done) continue;
+      if (f.status === 'new') {
+        const set = (orient, duplex) => act({ action: 'set', id: f.id, orient, duplex });
+        choose(cell, [['portrait', 'Portrait'], ['landscape', 'Landscape']], f.orient, (v) => set(v, f.duplex));
+        choose(cell, [['0', '1-sided'], ['1', '2-sided, open to left']], String(f.duplex), (v) => set(f.orient, v === '1'));
+      }
+      button('Print', cell, () => act({ action: 'print', id: f.id, printer: printer() }));
+      button('Remove', cell, () => act({ action: 'removeFile', id: f.id }));
+    }
+    if (!done) {
+      const drop = el('label', 'Drop PDF files here, or click to choose', box);
+      drop.className = 'drop';
+      const pick = el('input', '', drop);
+      Object.assign(pick, { type: 'file', accept: '.pdf', multiple: true, hidden: true });
+      pick.onchange = () => upload(b.id, [...pick.files]);
+      box.dataset.batch = b.id;
+    }
+  }
+}
+
+async function refresh(force) {
+  let text;
+  try { text = await (await fetch('/state')).text(); }
+  catch { return ($('error').textContent = 'Cannot reach PC 1.'); }
+  if (!force && text === shown) return;
+  shown = text;
+  state = JSON.parse(text);
+  render();
+}
+$('add').onclick = () => attempt(async () => {
+  await post('/batch?customer=' + encodeURIComponent($('customer').value));
+  $('customer').value = '';
+  done = false;
+});
+$('tabNew').onclick = () => { done = false; render(); };
+$('tabDone').onclick = () => { done = true; render(); };
+$('price').oninput = () => { try { localStorage.setItem('price', $('price').value); } catch {} render(); };
+// handled on the page, so drop keeps working when the list is redrawn
+const zone = (e) => e.target.closest?.('section[data-batch]');
+const mark = (box) => document.querySelectorAll('section').forEach((s) => (s.style.background = s === box ? '#d9f2e3' : ''));
+document.addEventListener('dragover', (e) => { e.preventDefault(); mark(zone(e)); });
+document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) mark(); });
+document.addEventListener('drop', (e) => {
+  e.preventDefault();
+  mark();
+  const box = zone(e), list = [...e.dataTransfer.files];
+  if (!box) $('error').textContent = 'Drop the files inside a batch box. Click New batch first if there is none.';
+  else if (!list.length) $('error').textContent = 'No file received. Drag it from a folder, or click to choose.';
+  else upload(box.dataset.batch, list);
+});
+refresh();
+setInterval(refresh, 2000);
+</script>

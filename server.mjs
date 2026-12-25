@@ -1,0 +1,177 @@
+// Run: node server.mjs   (PC 1: http://localhost:3000)
+import { createServer } from 'node:http';
+import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { networkInterfaces } from 'node:os';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { DatabaseSync } from 'node:sqlite';
+import { PDFDocument } from 'pdf-lib';
+const root = path.dirname(fileURLToPath(import.meta.url));
+const files = path.join(root, 'uploads');
+mkdirSync(files, { recursive: true });
+const db = new DatabaseSync(path.join(root, 'queue.db'));
+db.exec(`CREATE TABLE IF NOT EXISTS batches(id TEXT PRIMARY KEY, customer TEXT, pos REAL);
+CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, batch TEXT, name TEXT, pages INT,
+  orient TEXT DEFAULT 'portrait', duplex INT DEFAULT 0, status TEXT DEFAULT 'new', printer TEXT, error TEXT);
+UPDATE files SET status='new' WHERE status IN ('waiting','sending');`); // nothing prints by surprise after a restart
+const run = (sql, ...a) => db.prepare(sql).run(...a);
+const all = (sql, ...a) => db.prepare(sql).all(...a);
+const pdfPath = (id) => path.join(files, id + '.pdf');
+
+// REAL_PRINT=1 sends jobs to the printer (Windows, needs pdf-to-printer)
+let printFile;
+if (process.env.REAL_PRINT === '1') {
+  const lib = await import('pdf-to-printer');
+  printFile = (lib.default ?? lib).print;
+}
+const sending = new Set();
+const lastSent = {};
+const VIRTUAL = /onenote|adobe pdf|print to pdf|xps|fax/i;
+
+// Real printers on Windows, two demo printers elsewhere
+let printers = process.platform === 'win32' ? [] : [
+  { name: 'Demo printer A', status: 'Normal' },
+  { name: 'Demo printer B', status: 'Offline' },
+];
+const PS = `[Console]::OutputEncoding=[Text.Encoding]::UTF8;
+Get-Printer | ForEach-Object { [pscustomobject]@{ name=$_.Name; status="$($_.PrinterStatus)"; jobs=@(Get-PrintJob -PrinterName $_.Name -ErrorAction SilentlyContinue).Count } } | ConvertTo-Json`;
+let polledAt = 0; // when the latest printer reading started
+function refreshPrinters() {
+  const started = Date.now();
+  execFile('powershell.exe', ['-NoProfile', '-Command', PS], { timeout: 15000 }, (err, out) => {
+    try {
+      if (err) throw err;
+      printers = [JSON.parse(out || '[]')].flat();
+      polledAt = started;
+    } catch (e) {
+      console.error('Cannot read printers:', e.message);
+      printers = [];
+    }
+    setTimeout(refreshPrinters, 5000);
+  });
+}
+if (process.platform === 'win32') refreshPrinters();
+
+const BAD = /offline|error|paperjam|paperout|paperproblem|notavailable|dooropen|notoner|userintervention|paused|outputbinfull/i;
+const printerList = () => printers.filter((p) => !VIRTUAL.test(p.name))
+  .map((p) => ({ name: p.name, status: p.status, available: !BAD.test(p.status), jobs: p.jobs ?? 0 }));
+
+async function send1(f, printer) {
+  sending.add(printer);
+  run("UPDATE files SET status='sending', error=NULL WHERE id=?", f.id);
+  // open to left: flip on the long edge for portrait, the short edge for landscape
+  const side = !f.duplex ? 'simplex' : f.orient === 'landscape' ? 'duplexshort' : 'duplexlong';
+  try {
+    await printFile?.(pdfPath(f.id), { printer, side, orientation: f.orient });
+    run("UPDATE files SET status='sent' WHERE id=?", f.id);
+  } catch (err) {
+    console.error('Print failed:', err.message);
+    run("UPDATE files SET status='new' WHERE status='waiting' AND printer=?", printer);
+    run("UPDATE files SET status='new', error=? WHERE id=?", 'Print failed: ' + err.message, f.id);
+  }
+  sending.delete(printer);
+  lastSent[printer] = Date.now();
+}
+
+// send one waiting file to each printer whose Windows queue is empty
+setInterval(() => {
+  for (const p of printerList()) {
+    if (!p.available || p.jobs > 0 || sending.has(p.name)) continue;
+    const seen = process.platform === 'win32' ? polledAt : Date.now() - 3000;
+    if (seen < (lastSent[p.name] ?? 0) + 2000) continue;
+    const [f] = all("SELECT f.* FROM files f JOIN batches b ON b.id=f.batch WHERE f.status='waiting' AND f.printer=? ORDER BY b.pos, f.rowid LIMIT 1", p.name);
+    if (f) send1(f, p.name);
+  }
+}, 1000);
+
+function removeFile(id) {
+  rmSync(pdfPath(id), { force: true });
+  run('DELETE FROM files WHERE id=?', id);
+}
+
+function act({ action, id, printer, orient, duplex }) {
+  if (['print', 'printAll'].includes(action) && !printerList().some((p) => p.name === printer && p.available)) {
+    throw new Error('That printer is not available.');
+  }
+  const edge = (fn) => all(`SELECT ${fn}(pos) AS v FROM batches`)[0].v;
+  if (action === 'print') run("UPDATE files SET status='waiting', printer=?, error=NULL WHERE id=? AND status IN ('new','sent')", printer, id);
+  else if (action === 'printAll') run("UPDATE files SET status='waiting', printer=?, error=NULL WHERE batch=? AND status='new'", printer, id);
+  else if (action === 'stop') run("UPDATE files SET status='new' WHERE batch=? AND status='waiting'", id);
+  else if (action === 'again') run("UPDATE files SET status='new' WHERE batch=? AND status='sent'", id);
+  else if (action === 'set') run("UPDATE files SET orient=?, duplex=? WHERE id=? AND status='new'", orient === 'landscape' ? 'landscape' : 'portrait', duplex ? 1 : 0, id);
+  else if (action === 'urgent') run('UPDATE batches SET pos=? WHERE id=?', edge('min') - 1, id);
+  else if (action === 'later') run('UPDATE batches SET pos=? WHERE id=?', edge('max') + 1, id);
+  else if (action === 'removeFile') removeFile(id);
+  else if (action === 'removeBatch') {
+    for (const f of all('SELECT id FROM files WHERE batch=?', id)) removeFile(f.id);
+    run('DELETE FROM batches WHERE id=?', id);
+  }
+}
+
+async function body(req, limit) {
+  const chunks = [];
+  let size = 0;
+  for await (const c of req) {
+    if ((size += c.length) > limit) throw new Error('File is too large (max 100 MB).');
+    chunks.push(c);
+  }
+  return Buffer.concat(chunks);
+}
+
+createServer(async (req, res) => {
+  const send = (code, data, type = 'application/json') =>
+    res.writeHead(code, { 'content-type': type }).end(type === 'application/json' ? JSON.stringify(data) : data);
+  try {
+    const url = new URL(req.url, 'http://x');
+    // only the browser on PC 1, opened as localhost, may manage printing
+    const admin = /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(req.socket.remoteAddress)
+      && /^(localhost|127\.0\.0\.1)(:|$)/.test(req.headers.host ?? '');
+    if (req.method === 'GET') {
+      if (url.pathname === '/') return send(200, readFileSync(path.join(root, 'index.html')), 'text/html; charset=utf-8');
+      if (url.pathname === '/state') {
+        const rows = all('SELECT * FROM files ORDER BY rowid');
+        const batches = all('SELECT * FROM batches ORDER BY pos').map((b) => ({ ...b, files: rows.filter((f) => f.batch === b.id) }));
+        return send(200, { admin, real: Boolean(printFile), batches, printers: printerList() });
+      }
+      const [f] = all('SELECT id FROM files WHERE id=?', url.pathname.slice(6));
+      if (admin && f) return send(200, readFileSync(pdfPath(f.id)), 'application/pdf');
+      return send(404, { error: 'Not found' });
+    }
+    if (!req.headers['x-app']) return send(403, { error: 'Forbidden' });
+    if (url.pathname === '/batch') {
+      const id = randomUUID();
+      const customer = (url.searchParams.get('customer') || 'Customer').slice(0, 80);
+      run('INSERT INTO batches VALUES(?,?,?)', id, customer, Date.now());
+      return send(200, { id });
+    }
+    if (url.pathname === '/upload') {
+      const name = url.searchParams.get('name') ?? '';
+      const batch = url.searchParams.get('batch');
+      if (!all('SELECT 1 FROM batches WHERE id=?', batch).length) throw new Error('Batch not found.');
+      const data = await body(req, 100 * 1024 * 1024);
+      let pages;
+      try { pages = (await PDFDocument.load(data, { ignoreEncryption: true })).getPageCount(); }
+      catch { throw new Error(name + ' is not a readable PDF.'); }
+      const id = randomUUID();
+      writeFileSync(pdfPath(id), data);
+      run('INSERT INTO files(id,batch,name,pages) VALUES(?,?,?,?)', id, batch, name, pages);
+      return send(200, { id });
+    }
+    if (url.pathname === '/action' && admin) {
+      act(JSON.parse(await body(req, 10000)));
+      return send(200, {});
+    }
+    send(403, { error: 'Only PC 1 can do this.' });
+  } catch (err) {
+    send(400, { error: err.message });
+  }
+}).listen(3000, '0.0.0.0', () => {
+  console.log(printFile ? 'REAL printing is ON' : 'Print is SIMULATED');
+  console.log('PC 1: http://localhost:3000');
+  for (const n of Object.values(networkInterfaces()).flat()) {
+    if (n.family === 'IPv4' && !n.internal) console.log(`PC 2: http://${n.address}:3000`);
+  }
+});
