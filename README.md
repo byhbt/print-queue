@@ -7,20 +7,25 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
 ## What it does
 
 - Customers' print jobs are grouped into **batches** (a customer name + a set of uploaded PDFs).
-- Each file in a batch tracks its page count, orientation (portrait/landscape), duplex mode,
-  status (`new` → `waiting` → `sending` → `sent`), assigned printer, and any error.
+- Each file in a batch tracks its page count, number of copies, orientation (portrait/landscape),
+  duplex mode, status (`new` → `waiting` → `sending` → `sent`), assigned printer, and any error.
+- The screen is in Vietnamese by default, with an English switch; the choice is remembered in the
+  browser. Each customer card has a large color-and-text status: not printed, waiting, printing,
+  done, or problem.
 - The admin can:
-  - create a new batch for a customer
-  - drag-and-drop (or pick) PDF files into a batch
-  - set orientation and duplex (1-sided / 2-sided) per file before printing
-  - print a single file or an entire batch to a chosen printer
-  - stop a batch that is currently printing, or send a finished batch back to "new"
-  - reorder batches ("Urgent" / "Later")
-  - delete a file or an entire batch
+  - drop (or pick) PDF files in the large area at the top to create a new customer; the name is
+    optional (unnamed customers are numbered). Nothing prints until the Print button is pressed.
+  - drop files onto a customer card (or use "Add files") to add to that customer
+  - set copies, orientation and duplex (1-sided / 2-sided) per file before printing
+  - pick the printer at the top, then print a whole customer or a single file
+  - stop a batch that is waiting to print, or send a finished batch back to the queue
+  - reorder batches ("Serve first"; "Later" is under "More")
+  - delete a file or an entire batch (both ask for confirmation)
+  - under "Settings": change the price per page, or add a customer without files
 - Jobs are dispatched automatically: once a file is marked `waiting`, the server sends it to the
   assigned printer as soon as that printer is idle (its Windows print queue is empty).
-- A live, read-only price estimate (pages × price-per-page) is shown per batch; the price per
-  page is editable and remembered in the browser via `localStorage`.
+- A live, read-only price estimate (pages × copies × price-per-page) is shown per batch; the price
+  per page is editable and remembered in the browser via `localStorage`.
 - On startup, any file left in `waiting`/`sending` state is reset to `new`, so nothing resumes
   printing by surprise after a restart.
 
@@ -126,9 +131,9 @@ All endpoints are served by `server.mjs` directly (no router/framework):
 | `GET` | `/` | Serves `index.html` |
 | `GET` | `/state` | Returns current batches/files, printer list, admin flag, and real-printing flag as JSON |
 | `GET` | `/file/:id` | Returns a PDF file (admin/localhost only) |
-| `POST` | `/batch?customer=` | Creates a new batch |
+| `POST` | `/batch?customer=` | Creates a new batch; an empty name is stored as `#<number>` |
 | `POST` | `/upload?batch=&name=` | Uploads a PDF (raw request body, max 100 MB) |
-| `POST` | `/action` | Performs a queue action; JSON body `{ action, id, printer, orient, duplex }` with `action` one of `print`, `printAll`, `stop`, `again`, `set`, `urgent`, `later`, `removeFile`, `removeBatch` |
+| `POST` | `/action` | Performs a queue action; JSON body `{ action, id, printer, orient, duplex, copies }` with `action` one of `print`, `printAll`, `stop`, `again`, `set`, `urgent`, `later`, `removeFile`, `removeBatch` |
 
 All mutating requests (`/upload`, `/action`, and `/batch`) require an `x-app: 1` header. Only
 `/action` and `GET /file/:id` additionally require the request to come from the recognized admin

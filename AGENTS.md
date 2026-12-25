@@ -38,8 +38,10 @@ REAL_PRINT=1 node server.mjs # real printing (Windows only; needs `npm i pdf-to-
 
 There are no automated tests. Validate changes manually:
 - Start the server and load `http://localhost:3000` (recognized as admin/localhost).
-- Create a batch, drag/drop a PDF, toggle orientation/duplex, print, and watch `/state`
+- Drop a PDF on the top area, set copies/orientation/duplex, print, and watch `/state`
   (poll every 2s in the UI) reflect status transitions `new → waiting → sending → sent`.
+- Starting the server resets statuses in `queue.db`, which may hold real customer data. To test,
+  copy `server.mjs` and `index.html` to a temp directory and run them there.
 - If you change printer logic, remember it's effectively untestable off Windows except through
   the two hardcoded demo printers (`Demo printer A`/`Demo printer B`) used on non-Windows
   platforms — real polling only runs when `process.platform === 'win32'`.
@@ -79,7 +81,11 @@ There are no automated tests. Validate changes manually:
 - Comments are sparse and used only to explain *why*, not *what* (e.g. "nothing prints by
   surprise after a restart", "open to left: flip on the long edge..."). Follow that density —
   don't add verbose comments restating code.
-- The frontend (`index.html`) uses small helper functions (`$`, `el`, `button`, `choose`) instead
+- The shop owner is not technical: keep text and buttons large, and label status with both color
+  and words. Every visible string goes in both `vi` (default) and `en` in the `T` table in
+  `index.html`. Server errors stay English and are translated by `explain()` matching their text,
+  so update it when you add or reword one.
+- The frontend (`index.html`) uses small helper functions (`$`, `el`, `button`) instead
   of a templating library; new UI should follow the same direct-DOM-manipulation style rather
   than introducing a framework.
 - No React/JSX, no CSS framework — styling is a single inline `<style>` block with short,

@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, batch TEXT, name TEXT, pag
 UPDATE files SET status='new' WHERE status IN ('waiting','sending');`); // nothing prints by surprise after a restart
 const run = (sql, ...a) => db.prepare(sql).run(...a);
 const all = (sql, ...a) => db.prepare(sql).all(...a);
+// queue.db files from older versions have no copies column
+if (!all('PRAGMA table_info(files)').some((c) => c.name === 'copies')) db.exec('ALTER TABLE files ADD COLUMN copies INT DEFAULT 1');
 const pdfPath = (id) => path.join(files, id + '.pdf');
 
 // REAL_PRINT=1 sends jobs to the printer (Windows, needs pdf-to-printer)
@@ -65,7 +67,7 @@ async function send1(f, printer) {
   // open to left: flip on the long edge for portrait, the short edge for landscape
   const side = !f.duplex ? 'simplex' : f.orient === 'landscape' ? 'duplexshort' : 'duplexlong';
   try {
-    await printFile?.(pdfPath(f.id), { printer, side, orientation: f.orient });
+    await printFile?.(pdfPath(f.id), { printer, side, orientation: f.orient, copies: f.copies });
     run("UPDATE files SET status='sent' WHERE id=?", f.id);
   } catch (err) {
     console.error('Print failed:', err.message);
@@ -92,7 +94,7 @@ function removeFile(id) {
   run('DELETE FROM files WHERE id=?', id);
 }
 
-function act({ action, id, printer, orient, duplex }) {
+function act({ action, id, printer, orient, duplex, copies }) {
   if (['print', 'printAll'].includes(action) && !printerList().some((p) => p.name === printer && p.available)) {
     throw new Error('That printer is not available.');
   }
@@ -101,7 +103,7 @@ function act({ action, id, printer, orient, duplex }) {
   else if (action === 'printAll') run("UPDATE files SET status='waiting', printer=?, error=NULL WHERE batch=? AND status='new'", printer, id);
   else if (action === 'stop') run("UPDATE files SET status='new' WHERE batch=? AND status='waiting'", id);
   else if (action === 'again') run("UPDATE files SET status='new' WHERE batch=? AND status='sent'", id);
-  else if (action === 'set') run("UPDATE files SET orient=?, duplex=? WHERE id=? AND status='new'", orient === 'landscape' ? 'landscape' : 'portrait', duplex ? 1 : 0, id);
+  else if (action === 'set') run("UPDATE files SET orient=?, duplex=?, copies=? WHERE id=? AND status='new'", orient === 'landscape' ? 'landscape' : 'portrait', duplex ? 1 : 0, Math.min(Math.max(Math.trunc(copies) || 1, 1), 999), id);
   else if (action === 'urgent') run('UPDATE batches SET pos=? WHERE id=?', edge('min') - 1, id);
   else if (action === 'later') run('UPDATE batches SET pos=? WHERE id=?', edge('max') + 1, id);
   else if (action === 'removeFile') removeFile(id);
@@ -143,7 +145,9 @@ createServer(async (req, res) => {
     if (!req.headers['x-app']) return send(403, { error: 'Forbidden' });
     if (url.pathname === '/batch') {
       const id = randomUUID();
-      const customer = (url.searchParams.get('customer') || 'Customer').slice(0, 80);
+      // unnamed customers get a number ('#3'), which the page shows in the chosen language
+      const customer = (url.searchParams.get('customer') ?? '').trim().slice(0, 80)
+        || '#' + (1 + (all("SELECT MAX(CAST(substr(customer,2) AS INT)) AS n FROM batches WHERE customer GLOB '#[0-9]*'")[0].n ?? 0));
       run('INSERT INTO batches VALUES(?,?,?)', id, customer, Date.now());
       return send(200, { id });
     }

@@ -1,24 +1,144 @@
 <!doctype html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Print queue</title>
-<style>body{font-family:system-ui;max-width:900px;margin:24px auto;padding:0 16px}
-.drop{display:block;border:2px dashed #888;border-radius:10px;padding:32px;text-align:center;cursor:pointer}
-.drop.over{background:#e6f4ec;border-color:#1a7f4b}
-table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #ddd;padding:8px;text-align:left}
-button,select{font:inherit;margin-right:4px}.free{color:#1a7f4b}.busy{color:#b45309}#error{color:#b91c1c;position:sticky;top:0;background:#fff}section{border:1px solid #ccc;border-radius:10px;padding:12px;margin:12px 0}.drop{padding:10px}nav button.on{font-weight:700}input[type=text],input:not([type]){font:inherit}</style>
-<h1>Print queue</h1>
-<p id="mode"></p><p id="error"></p>
-<ul id="printers"></ul>
-<p><input id="customer" placeholder="Customer name"> <button id="add">New batch</button>
- Price per page <input id="price" type="number" value="300" style="width:90px"> VND</p>
-<nav><button id="tabNew">New batches</button><button id="tabDone">Printed batches</button></nav>
-<div id="list"></div>
+<title>Hàng chờ in</title>
+<style>html{font-size:19px}body{font-family:system-ui;margin:0;background:#f2f4f7;color:#111}
+main,.bar{max-width:1200px;margin:0 auto;padding:0 16px}
+header{position:sticky;top:0;z-index:2;background:#fff;border-bottom:2px solid #d0d5dd;padding:8px 0}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:10px}.right{margin-left:auto}
+h1{font-size:1.4rem;margin:0}h2{font-size:1.4rem;margin:0;overflow-wrap:anywhere}
+button,input,.btn{font:inherit;border:2px solid #98a2b3;border-radius:10px;background:#fff;color:#111;min-height:48px;padding:4px 16px;box-sizing:border-box}
+button,.btn,summary{cursor:pointer}button:disabled{opacity:.45;cursor:default}
+button.on{background:#1d4ed8;border-color:#1d4ed8;color:#fff;font-weight:700}
+.print{background:#15803d;border-color:#15803d;color:#fff;font-size:1.5rem;font-weight:800;min-height:72px;min-width:240px}
+.stop{background:#b45309;border-color:#b45309;color:#fff;font-weight:700;min-height:60px}
+.danger{color:#b91c1c;border-color:#b91c1c}
+.drop{display:block;border:4px dashed #15803d;border-radius:16px;background:#ecfdf3;padding:18px 16px;margin:10px 0;text-align:center;cursor:pointer;font-size:1.5rem;font-weight:700}
+.drop small{display:block;font-size:1rem;font-weight:400;margin-top:6px}
+#customer{width:100%;max-width:460px}#price{width:120px}
+section{background:#fff;border:2px solid #d0d5dd;border-left:14px solid #667085;border-radius:12px;padding:14px;margin:14px 0}
+section.over,.drop.over{background:#d1fadf}section.flash{box-shadow:0 0 0 5px #1d4ed8}
+.new{--c:#475467}.waiting{--c:#b45309}.sending{--c:#1d4ed8}.done{--c:#15803d}.problem{--c:#b91c1c}
+section{border-left-color:var(--c);scroll-margin:150px 0 20px}
+.badge{background:var(--c);color:#fff;border-radius:8px;padding:6px 14px;font-weight:800;font-size:1.1rem;white-space:nowrap}
+.total{font-size:1.25rem;font-weight:700}
+.file{border-top:1px solid #d0d5dd;padding:10px 0;margin-top:10px}
+.file .name{flex:1 1 200px;font-weight:600;overflow-wrap:anywhere}.file .name small{display:block;font-weight:400;color:var(--c)}
+.group{display:flex}.group button,.group input{border-radius:0;margin-right:-2px;padding:4px 12px}
+.group>:first-child{border-radius:10px 0 0 10px}.group>:last-child{border-radius:0 10px 10px 0}
+.copies{width:76px;text-align:center;font-weight:700}.step{min-width:48px;font-size:1.3rem}
+.actions{margin-top:12px}
+details summary{display:inline-flex;align-items:center;min-height:48px;padding:0 12px;color:#475467}details[open]{display:flex;gap:10px;flex-wrap:wrap}
+#errors p,#notice{margin:8px 0 0;padding:10px 14px;border-radius:10px;font-weight:700}
+#errors p{background:#fee4e2;color:#912018;border:2px solid #b91c1c}#notice{background:#d1fadf;color:#05603a}
+.tabs button{min-height:56px;font-size:1.15rem;flex:1}
+.empty{text-align:center;color:#475467;font-size:1.2rem;padding:32px}</style>
+<header><div class="bar">
+  <div class="row"><h1 id="title"></h1><span id="mode"></span><span class="group right" id="langs"></span></div>
+  <div class="row" id="printers" style="margin-top:8px"></div>
+  <div id="errors" role="alert"></div><p id="notice" hidden></p>
+</div></header>
+<main>
+  <div id="quick" hidden>
+    <label class="drop" id="drop"><span id="dropTitle"></span><small id="dropHint"></small><input id="pick" type="file" accept=".pdf" multiple hidden></label>
+    <input id="customer" maxlength="80">
+  </div>
+  <nav class="row tabs" style="margin-top:14px"><button id="tabNew"></button><button id="tabDone"></button></nav>
+  <div id="list"></div>
+  <details id="settings"><summary id="settingsTitle"></summary>
+    <label><span id="priceLabel"></span> <input id="price" type="number" min="0" value="300"> <span id="currency"></span></label>
+    <button id="add"></button>
+  </details>
+</main>
 <script>
+const T = {
+  vi: {
+    title: 'Hàng chờ in', test: 'Chế độ thử: không in ra giấy', real: 'Đang in thật', viewOnly: 'Chỉ xem (in ở máy chính)',
+    printer: 'Máy in:', ready: 'Sẵn sàng', noPrinter: 'Không có máy in nào dùng được. Kiểm tra máy in.',
+    drop: '📄 Kéo tệp PDF vào đây, hoặc bấm để chọn', dropHint: 'Mỗi lần thả là một khách mới. Chưa in cho đến khi bấm nút IN.',
+    customer: 'Tên khách (không bắt buộc)', guest: 'Khách', queue: 'Cần làm', finished: 'Đã xong',
+    emptyQueue: 'Không có khách nào đang chờ.', emptyDone: 'Chưa có đơn nào xong.',
+    new: '● Chưa in', waiting: '⏳ Đang chờ', sending: '🖨 Đang in', done: '✓ Xong', problem: '⚠ Có lỗi',
+    files: (n) => n + ' tệp', pages: (n) => n + ' trang', uploading: '⏳ Đang tải tệp…', noFiles: 'Chưa có tệp',
+    fNew: 'Chưa in', fWaiting: (p) => 'Đang chờ máy ' + p, fStuck: (p) => 'Máy ' + p + ' đang lỗi. Bấm DỪNG rồi chọn máy khác.',
+    fSending: 'Đang gửi tới máy in', fSent: (p) => 'Đã gửi tới ' + p,
+    copies: 'Số bản', fewer: 'Bớt một bản', more: 'Thêm một bản', portrait: 'Dọc', landscape: 'Ngang', one: '1 mặt', two: '2 mặt',
+    duplexHint: '2 mặt, lật trang sang trái',
+    print: '🖨 IN', printOne: '🖨 In riêng', reprint: '🖨 In lại', stop: '■ Dừng', first: '⬆ Làm trước', later: 'Để sau',
+    addFiles: '+ Thêm tệp', more_: '⋯ Khác', remove: '✕ Xóa', removeBatch: '✕ Xóa khách này', again: '↺ Đưa lại để in thêm',
+    askFile: (n) => 'Xóa tệp "' + n + '"?', askBatch: (c, n) => 'Xóa "' + c + '" và ' + n + ' tệp?',
+    sentNotice: (c) => '✓ Đã gửi in xong: ' + c,
+    settings: '⚙ Cài đặt', price: 'Giá 1 trang', currency: 'đ', add: 'Thêm khách chưa có tệp',
+    close: 'Đóng', ePrinter: 'Máy in này đang không dùng được. Hãy chọn máy khác.', eLarge: 'Tệp quá lớn (tối đa 100 MB).',
+    ePdf: (n) => 'Không đọc được "' + n + '". Đây không phải tệp PDF hợp lệ.', eBatch: 'Không tìm thấy khách này.',
+    eAdmin: 'Chỉ máy chính mới làm được việc này.', eNet: 'Không kết nối được với máy chính (PC 1).',
+    ePrint: 'Không in được. Kiểm tra máy in rồi bấm IN lại.', eNoFile: 'Không nhận được tệp. Hãy kéo từ thư mục, hoặc bấm để chọn.',
+    eOther: (m) => 'Có lỗi xảy ra: ' + m,
+    status: { offline: 'Mất kết nối', paperjam: 'Kẹt giấy', paperout: 'Hết giấy', paperproblem: 'Lỗi giấy', notavailable: 'Không dùng được', dooropen: 'Đang mở nắp', notoner: 'Hết mực', userintervention: 'Cần kiểm tra', paused: 'Tạm dừng', outputbinfull: 'Khay giấy ra đã đầy', error: 'Bị lỗi' },
+  },
+  en: {
+    title: 'Print queue', test: 'Test mode: nothing is printed', real: 'Real printing is ON', viewOnly: 'View only (print on PC 1)',
+    printer: 'Printer:', ready: 'Ready', noPrinter: 'No printer is available. Check the printer.',
+    drop: '📄 Drop PDF files here, or click to choose', dropHint: 'Each drop is a new customer. Nothing prints until you press PRINT.',
+    customer: 'Customer name (optional)', guest: 'Customer', queue: 'To do', finished: 'Done',
+    emptyQueue: 'No customers waiting.', emptyDone: 'Nothing finished yet.',
+    new: '● Not printed', waiting: '⏳ Waiting', sending: '🖨 Printing', done: '✓ Done', problem: '⚠ Problem',
+    files: (n) => n + (n === 1 ? ' file' : ' files'), pages: (n) => n + (n === 1 ? ' page' : ' pages'), uploading: '⏳ Adding files…', noFiles: 'No files yet',
+    fNew: 'Not printed', fWaiting: (p) => 'Waiting for ' + p, fStuck: (p) => p + ' has a problem. Press STOP and pick another printer.',
+    fSending: 'Sending to the printer', fSent: (p) => 'Sent to ' + p,
+    copies: 'Copies', fewer: 'One copy fewer', more: 'One more copy', portrait: 'Portrait', landscape: 'Landscape', one: '1-sided', two: '2-sided',
+    duplexHint: '2-sided, open to left',
+    print: '🖨 PRINT', printOne: '🖨 Just this', reprint: '🖨 Print again', stop: '■ Stop', first: '⬆ Serve first', later: 'Later',
+    addFiles: '+ Add files', more_: '⋯ More', remove: '✕ Delete', removeBatch: '✕ Delete this customer', again: '↺ Back to queue to print more',
+    askFile: (n) => 'Delete the file "' + n + '"?', askBatch: (c, n) => 'Delete "' + c + '" and ' + n + ' file(s)?',
+    sentNotice: (c) => '✓ Sent to printer: ' + c,
+    settings: '⚙ Settings', price: 'Price per page', currency: 'VND', add: 'Add customer without files',
+    close: 'Close', ePrinter: 'That printer is not available. Pick another one.', eLarge: 'File is too large (max 100 MB).',
+    ePdf: (n) => 'Cannot read "' + n + '". It is not a valid PDF.', eBatch: 'Customer not found.',
+    eAdmin: 'Only PC 1 can do this.', eNet: 'Cannot reach PC 1.',
+    ePrint: 'Printing failed. Check the printer and press PRINT again.', eNoFile: 'No file received. Drag it from a folder, or click to choose.',
+    eOther: (m) => 'Something went wrong: ' + m,
+    status: {},
+  },
+};
 const $ = (id) => document.getElementById(id);
-const el = (tag, text, parent) => { const e = document.createElement(tag); e.textContent = text; parent?.append(e); return e; };
-let done = false, shown = '', state;
-const chosen = {}; // printer picked per batch
-try { $('price').value = localStorage.getItem('price') || 300; } catch {}
+const el = (tag, text, parent, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; parent?.append(e); return e; };
+const button = (label, parent, fn, cls) => Object.assign(el('button', label, parent, cls), { type: 'button', onclick: fn });
+const load = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
+const save = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
+
+let lang = load('lang') === 'en' ? 'en' : 'vi';
+let chosen = load('printer');
+let done = false, shown = '', state, offline = false, errors = [];
+let flash, scroll, wasDone;
+const opened = new Set(); // "more" menus that stay open across redraws
+const uploading = new Map();
+$('price').value = load('price') || 300;
+
+const t = (key, ...a) => (typeof T[lang][key] === 'function' ? T[lang][key](...a) : T[lang][key]);
+const guestName = (b) => (/^#\d+$/.test(b.customer) ? t('guest') + ' ' + b.customer.slice(1) : b.customer === 'Customer' ? t('guest') : b.customer);
+const printerStatus = (s) => T[lang].status[Object.keys(T[lang].status).find((k) => s.toLowerCase().includes(k))] ?? s;
+
+// server messages are English, so match them here to translate
+function explain(m) {
+  if (m === 'That printer is not available.') return t('ePrinter');
+  if (m.startsWith('File is too large')) return t('eLarge');
+  if (m.endsWith(' is not a readable PDF.')) return t('ePdf', m.slice(0, -' is not a readable PDF.'.length));
+  if (m === 'Batch not found.') return t('eBatch');
+  if (m === 'Forbidden' || m === 'Only PC 1 can do this.') return t('eAdmin');
+  if (/failed to fetch|networkerror|load failed/i.test(m)) return t('eNet');
+  if (m === 'no-file') return t('eNoFile');
+  return t('eOther', m);
+}
+function showErrors() {
+  $('errors').replaceChildren();
+  if (offline) el('p', t('eNet'), $('errors'));
+  for (const m of errors) {
+    const p = el('p', explain(m) + ' ', $('errors'));
+    button(t('close'), p, () => { errors = errors.filter((x) => x !== m); showErrors(); });
+  }
+}
+const fail = (m) => { if (!errors.includes(m)) errors.push(m); showErrors(); };
+const clearErrors = () => { errors = []; showErrors(); };
 
 async function post(url, data) {
   const res = await fetch(url, { method: 'POST', headers: { 'x-app': '1' }, body: data });
@@ -26,108 +146,246 @@ async function post(url, data) {
   if (!res.ok) throw new Error(json.error);
   return json;
 }
-async function attempt(fn) {
-  $('error').textContent = '';
-  try { await fn(); } catch (e) { $('error').textContent = e.message; }
-  refresh(true);
+// one action at a time, so "set copies" always reaches the server before "print"
+let chain = Promise.resolve(), pending = 0;
+function act(data) {
+  pending++;
+  shown = '';
+  clearErrors();
+  chain = chain.then(async () => {
+    try { await post('/action', JSON.stringify(data)); } catch (e) { fail(e.message); }
+    if (!--pending) await refresh();
+  });
 }
-const act = (data) => attempt(() => post('/action', JSON.stringify(data)));
-const upload = (batch, list) => attempt(async () => {
-  for (const f of list) await post('/upload?batch=' + batch + '&name=' + encodeURIComponent(f.name), f);
-});
-const button = (label, parent, fn) => (el('button', label, parent).onclick = fn);
-function choose(parent, options, value, onchange) {
-  const s = el('select', '', parent);
-  for (const [v, label] of options) el('option', label, s).value = v;
-  s.value = value;
-  s.onchange = () => onchange(s.value);
-  return s;
+async function newBatch() {
+  const name = $('customer').value;
+  $('customer').value = '';
+  done = false;
+  try { return (await post('/batch?customer=' + encodeURIComponent(name))).id; }
+  catch (e) { $('customer').value = name; fail(e.message); }
+}
+// without a batch id the files start a new customer
+async function upload(list, batch) {
+  if (!list.length) return fail('no-file');
+  clearErrors();
+  const fresh = !batch;
+  if (fresh && !(batch = await newBatch())) return;
+  uploading.set(batch, (uploading.get(batch) ?? 0) + 1);
+  flash = scroll = batch;
+  let added = 0;
+  for (const f of list) {
+    try {
+      await post('/upload?batch=' + batch + '&name=' + encodeURIComponent(f.name), f);
+      added++;
+    } catch (e) { fail(e.message); }
+  }
+  uploading.set(batch, uploading.get(batch) - 1);
+  if (!uploading.get(batch)) uploading.delete(batch);
+  if (fresh && !added) await post('/action', JSON.stringify({ action: 'removeBatch', id: batch })).catch((e) => fail(e.message));
+  shown = '';
+  await refresh();
 }
 
+// redrawing mid-click or mid-typing would swallow the input, so wait until it is over
+let pressed = false, stale = false;
 function render() {
+  if (!state) return;
+  if (pressed || document.activeElement?.classList.contains('copies')) return (stale = true);
+  stale = false;
   const { admin, real, batches, printers } = state;
-  $('mode').textContent = real ? 'Real printing is ON' : 'Test mode: nothing is sent to a printer';
+  const usable = printers.filter((p) => p.available).map((p) => p.name);
+  const printer = () => (usable.includes(chosen) ? chosen : usable[0]);
+
+  document.documentElement.lang = lang;
+  document.title = $('title').textContent = t('title');
+  $('mode').textContent = (real ? t('real') : t('test')) + (admin ? '' : ' · ' + t('viewOnly'));
+  $('langs').replaceChildren();
+  for (const [code, label] of [['vi', 'Tiếng Việt'], ['en', 'English']]) {
+    button(label, $('langs'), () => { lang = code; save('lang', code); render(); }, lang === code ? 'on' : '');
+  }
+  $('printers').replaceChildren();
+  el('strong', t('printer'), $('printers'));
+  for (const p of printers) {
+    const b = button(p.name + ' · ' + (p.available ? t('ready') : '⚠ ' + printerStatus(p.status)), $('printers'),
+      () => { chosen = p.name; save('printer', p.name); render(); }, admin && p.name === printer() ? 'on' : '');
+    b.disabled = !admin || !p.available;
+  }
+  if (!usable.length) el('strong', t('noPrinter'), $('printers'), 'problem badge');
+  $('quick').hidden = $('settings').hidden = !admin;
+  $('dropTitle').textContent = t('drop');
+  $('dropHint').textContent = t('dropHint');
+  $('customer').placeholder = t('customer');
+  $('settingsTitle').textContent = t('settings');
+  $('priceLabel').textContent = t('price');
+  $('currency').textContent = t('currency');
+  $('add').textContent = t('add');
+  showErrors();
+
+  const isDone = (b) => b.files.length > 0 && b.files.every((f) => f.status === 'sent');
+  const queue = batches.filter((b) => !isDone(b));
+  $('tabNew').textContent = t('queue') + ' (' + queue.length + ')';
+  $('tabDone').textContent = t('finished') + ' (' + (batches.length - queue.length) + ')';
   $('tabNew').className = done ? '' : 'on';
   $('tabDone').className = done ? 'on' : '';
-  $('printers').replaceChildren();
-  for (const p of printers) el('li', p.name + ': ' + (p.available ? 'available' : 'unavailable (' + p.status + ')'), $('printers')).className = p.available ? 'free' : 'busy';
+
+  const list = done ? batches.filter(isDone) : queue;
   $('list').replaceChildren();
-  const usable = printers.filter((p) => p.available).map((p) => p.name);
-  const isDone = (b) => b.files.length > 0 && b.files.every((f) => f.status === 'sent');
-  for (const b of batches.filter((b) => isDone(b) === done)) {
-    const box = el('section', '', $('list'));
-    const pages = b.files.reduce((n, f) => n + f.pages, 0);
-    el('h3', b.customer + ': ' + b.files.length + ' files, ' + pages + ' pages, ' + (pages * $('price').value).toLocaleString('en-US') + ' VND', box);
-    const printer = () => (usable.includes(chosen[b.id]) ? chosen[b.id] : usable[0]);
-    if (admin) {
-      choose(box, usable.map((n) => [n, n]), printer(), (v) => (chosen[b.id] = v));
-      if (done) button('Move back to new', box, () => act({ action: 'again', id: b.id }));
-      else {
-        button('Print all', box, () => act({ action: 'printAll', id: b.id, printer: printer() }));
-        if (b.files.some((f) => f.status === 'waiting')) button('Stop', box, () => act({ action: 'stop', id: b.id }));
-        button('Urgent', box, () => act({ action: 'urgent', id: b.id }));
-        button('Later', box, () => act({ action: 'later', id: b.id }));
-      }
-      button('Delete batch', box, () => act({ action: 'removeBatch', id: b.id }));
-    }
-    const table = el('table', '', box);
-    for (const f of b.files) {
-      const tr = el('tr', '', table);
-      const name = el('td', '', tr);
-      if (admin) Object.assign(el('a', f.name, name), { href: '/file/' + f.id, target: '_blank' });
-      else name.textContent = f.name;
-      el('td', f.pages + ' pages', tr);
-      el('td', f.error || { new: 'New', waiting: 'Waiting for ' + f.printer, sending: 'Sending', sent: 'Sent to ' + f.printer }[f.status], tr);
-      const cell = el('td', '', tr);
-      if (!admin || done) continue;
-      if (f.status === 'new') {
-        const set = (orient, duplex) => act({ action: 'set', id: f.id, orient, duplex });
-        choose(cell, [['portrait', 'Portrait'], ['landscape', 'Landscape']], f.orient, (v) => set(v, f.duplex));
-        choose(cell, [['0', '1-sided'], ['1', '2-sided, open to left']], String(f.duplex), (v) => set(f.orient, v === '1'));
-      }
-      button('Print', cell, () => act({ action: 'print', id: f.id, printer: printer() }));
-      button('Remove', cell, () => act({ action: 'removeFile', id: f.id }));
-    }
-    if (!done) {
-      const drop = el('label', 'Drop PDF files here, or click to choose', box);
-      drop.className = 'drop';
-      const pick = el('input', '', drop);
-      Object.assign(pick, { type: 'file', accept: '.pdf', multiple: true, hidden: true });
-      pick.onchange = () => upload(b.id, [...pick.files]);
-      box.dataset.batch = b.id;
-    }
+  if (!list.length) el('p', done ? t('emptyDone') : t('emptyQueue'), $('list'), 'empty');
+  for (const b of list) card(b, { admin, usable, printer, first: b === list[0] });
+  if (scroll) {
+    const box = document.querySelector('[data-id="' + scroll + '"]');
+    if (box) { box.scrollIntoView({ block: 'nearest' }); scroll = undefined; }
   }
 }
 
-async function refresh(force) {
+function card(b, { admin, usable, printer, first }) {
+  const stuck = (f) => f.status === 'waiting' && !usable.includes(f.printer);
+  const has = (status) => b.files.some((f) => f.status === status);
+  const kind = b.files.some((f) => f.error || stuck(f)) ? 'problem'
+    : has('sending') || (has('waiting') && has('sent')) ? 'sending'
+    : has('waiting') ? 'waiting'
+    : has('sent') && !has('new') ? 'done' : 'new';
+  const box = el('section', '', $('list'), kind + (b.id === flash ? ' flash' : ''));
+  box.dataset.id = b.id;
+  const busy = uploading.has(b.id);
+  if (admin && !done) box.dataset.batch = b.id;
+
+  const sheets = b.files.reduce((n, f) => n + f.pages * f.copies, 0);
+  const head = el('div', '', box, 'row');
+  el('span', t(kind), head, 'badge');
+  el('h2', guestName(b), head);
+  el('span', t('files', b.files.length) + ' · ' + t('pages', sheets) + ' · '
+    + (sheets * $('price').value).toLocaleString(lang === 'vi' ? 'vi-VN' : 'en-US') + ' ' + t('currency'), head, 'total right');
+
+  for (const f of b.files) fileRow(f, b, box, { admin, stuck: stuck(f), printer });
+  if (busy) el('p', t('uploading'), box, 'total');
+  else if (!b.files.length) el('p', t('noFiles'), box);
+  if (!admin) return;
+
+  const actions = el('div', '', box, 'row actions');
+  if (!done) {
+    const add = el('label', t('addFiles'), actions, 'btn row');
+    const pick = Object.assign(el('input', '', add), { type: 'file', accept: '.pdf', multiple: true, hidden: true });
+    pick.onchange = () => upload([...pick.files], b.id);
+    if (!first) button(t('first'), actions, () => { flash = scroll = b.id; act({ action: 'urgent', id: b.id }); });
+  }
+  const more = el('details', '', actions);
+  more.open = opened.has(b.id);
+  more.ontoggle = () => (more.open ? opened.add(b.id) : opened.delete(b.id));
+  el('summary', t('more_'), more);
+  if (!done) button(t('later'), more, () => act({ action: 'later', id: b.id }));
+  button(t('removeBatch'), more, () => {
+    if (confirm(t('askBatch', guestName(b), b.files.length))) act({ action: 'removeBatch', id: b.id });
+  }, 'danger');
+
+  const main = el('div', '', actions, 'row right');
+  if (done) {
+    button(t('again'), main, () => { done = false; flash = scroll = b.id; act({ action: 'again', id: b.id }); });
+    return;
+  }
+  if (has('waiting')) button(t('stop'), main, () => act({ action: 'stop', id: b.id }), 'stop');
+  const ready = b.files.filter((f) => f.status === 'new').length;
+  if (ready) {
+    const print = button(t('print') + ' (' + t('files', ready) + ')', main, () => act({ action: 'printAll', id: b.id, printer: printer() }), 'print');
+    print.disabled = busy || !usable.length;
+  }
+}
+
+function fileRow(f, b, box, { admin, stuck, printer }) {
+  const kind = f.error || stuck ? 'problem' : { new: 'new', waiting: 'waiting', sending: 'sending', sent: 'done' }[f.status];
+  const row = el('div', '', box, 'row file ' + kind);
+  const name = el('div', '', row, 'name');
+  if (admin) Object.assign(el('a', f.name, name), { href: '/file/' + f.id, target: '_blank' });
+  else el('span', f.name, name);
+  let status = stuck ? t('fStuck', f.printer)
+    : { new: t('fNew'), waiting: t('fWaiting', f.printer), sending: t('fSending'), sent: t('fSent', f.printer) }[f.status];
+  if (f.error) status = f.error.startsWith('Print failed:') ? t('ePrint') : explain(f.error);
+  const info = el('small', t('pages', f.pages) + ' · ' + status, name);
+  if (f.error) info.title = f.error;
+
+  const editable = admin && !done && f.status === 'new';
+  if (!editable) {
+    el('span', t('copies') + ': ' + f.copies + ' · ' + t(f.orient) + ' · ' + t(f.duplex ? 'two' : 'one'), row);
+  } else {
+    const set = (change) => {
+      Object.assign(f, change);
+      act({ action: 'set', id: f.id, orient: f.orient, duplex: f.duplex, copies: f.copies });
+      render();
+    };
+    const count = (n) => set({ copies: Math.min(Math.max(Math.trunc(n) || 1, 1), 999) });
+    el('span', t('copies'), row);
+    const stepper = el('span', '', row, 'group');
+    button('−', stepper, () => count(f.copies - 1), 'step').title = t('fewer');
+    const input = Object.assign(el('input', '', stepper, 'copies'), { type: 'text', inputMode: 'numeric', value: f.copies, ariaLabel: t('copies') });
+    input.onfocus = () => input.select();
+    input.onchange = () => count(input.value);
+    input.onkeydown = (e) => { if (e.key === 'Enter') input.blur(); };
+    input.onblur = () => setTimeout(() => { if (stale) render(); });
+    button('+', stepper, () => count(f.copies + 1), 'step').title = t('more');
+    const orient = el('span', '', row, 'group');
+    for (const o of ['portrait', 'landscape']) button(t(o), orient, () => set({ orient: o }), f.orient === o ? 'on' : '');
+    const sides = el('span', '', row, 'group');
+    sides.title = t('duplexHint');
+    for (const d of [0, 1]) button(t(d ? 'two' : 'one'), sides, () => set({ duplex: d }), f.duplex === d ? 'on' : '');
+  }
+  if (!admin || done) return;
+  // the big button covers a single new file
+  if (f.status === 'sent' || (f.status === 'new' && b.files.length > 1)) {
+    const print = button(t(f.status === 'sent' ? 'reprint' : 'printOne'), row, () => act({ action: 'print', id: f.id, printer: printer() }));
+    print.disabled = !printer();
+  }
+  button(t('remove'), row, () => { if (confirm(t('askFile', f.name))) act({ action: 'removeFile', id: f.id }); }, 'danger');
+}
+
+// tell the owner where a customer went when their card leaves the queue
+let noticeTimer;
+function announce() {
+  const finished = state.batches.filter((b) => b.files.length && b.files.every((f) => f.status === 'sent'));
+  const fresh = wasDone ? finished.filter((b) => !wasDone.has(b.id)) : [];
+  wasDone = new Set(finished.map((b) => b.id));
+  if (!fresh.length) return;
+  $('notice').textContent = t('sentNotice', fresh.map(guestName).join(', '));
+  $('notice').hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => ($('notice').hidden = true), 6000);
+}
+
+let latest = 0;
+async function refresh() {
+  const mine = ++latest;
   let text;
   try { text = await (await fetch('/state')).text(); }
-  catch { return ($('error').textContent = 'Cannot reach PC 1.'); }
-  if (!force && text === shown) return;
+  catch { offline = true; return showErrors(); }
+  if (offline) { offline = false; showErrors(); }
+  if (mine !== latest || pending || text === shown) return;
   shown = text;
   state = JSON.parse(text);
+  announce();
   render();
 }
-$('add').onclick = () => attempt(async () => {
-  await post('/batch?customer=' + encodeURIComponent($('customer').value));
-  $('customer').value = '';
-  done = false;
-});
+$('add').onclick = async () => {
+  clearErrors();
+  flash = scroll = await newBatch();
+  shown = '';
+  refresh();
+};
+$('pick').onchange = () => { const list = [...$('pick').files]; $('pick').value = ''; upload(list); };
 $('tabNew').onclick = () => { done = false; render(); };
 $('tabDone').onclick = () => { done = true; render(); };
-$('price').oninput = () => { try { localStorage.setItem('price', $('price').value); } catch {} render(); };
+$('price').oninput = () => { save('price', $('price').value); render(); };
+document.addEventListener('pointerdown', () => (pressed = true));
+for (const type of ['pointerup', 'pointercancel']) {
+  document.addEventListener(type, () => setTimeout(() => { pressed = false; if (stale) render(); }));
+}
 // handled on the page, so drop keeps working when the list is redrawn
-const zone = (e) => e.target.closest?.('section[data-batch]');
-const mark = (box) => document.querySelectorAll('section').forEach((s) => (s.style.background = s === box ? '#d9f2e3' : ''));
+const zone = (e) => e.target.closest?.('section[data-batch]') ?? $('drop');
+const mark = (box) => document.querySelectorAll('section, #drop').forEach((s) => s.classList.toggle('over', s === box));
 document.addEventListener('dragover', (e) => { e.preventDefault(); mark(zone(e)); });
 document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) mark(); });
 document.addEventListener('drop', (e) => {
   e.preventDefault();
   mark();
-  const box = zone(e), list = [...e.dataTransfer.files];
-  if (!box) $('error').textContent = 'Drop the files inside a batch box. Click New batch first if there is none.';
-  else if (!list.length) $('error').textContent = 'No file received. Drag it from a folder, or click to choose.';
-  else upload(box.dataset.batch, list);
+  if (state?.admin) upload([...e.dataTransfer.files], e.target.closest?.('section[data-batch]')?.dataset.batch);
 });
 refresh();
 setInterval(refresh, 2000);
