@@ -19,15 +19,26 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
     optional (unnamed customers are numbered). Nothing prints until the Print button is pressed.
   - drop files onto a customer card (or use "Add files") to add to that customer
   - set copies, orientation and duplex (1-sided / 2-sided) per file before printing
-  - pick the printer at the top, then print a whole customer or a single file
+  - pick a printer at the top, then print a whole customer or a single file
+  - under "Settings": choose the default printer and hide printers that are not used
   - stop a batch that is waiting to print, or send a finished batch back to the queue
   - reorder batches ("Serve first"; "Later" is under "More")
   - delete a file or an entire batch (both ask for confirmation)
   - under "Settings": change the price per page, or add a customer without files
 - Jobs are dispatched automatically: once a file is marked `waiting`, the server sends it to the
   assigned printer as soon as that printer is idle (its Windows print queue is empty).
-- A live, read-only price estimate (pages × copies × price-per-page) is shown per batch; the price
-  per page is editable and remembered in the browser via `localStorage`.
+- A live price estimate (billable pages × price-per-page) is shown per batch; the price per page is
+  editable and remembered in the browser via `localStorage`. Billable pages are pages × copies,
+  plus one blank page per copy for each 2-sided file with an odd page count (11 pages are billed as
+  12). The added pages are shown separately.
+- The printer list at the top shows only printers that are available and not hidden. The default
+  printer and hidden printers are saved on PC 1 in `queue.db`. The app never switches to another
+  printer by itself: with no default set, or when the chosen printer becomes unavailable or hidden,
+  printing is disabled until a printer is picked. Printing on a printer other than the default asks
+  for confirmation. A pick made at the top lasts until the page is reloaded.
+- The "Done" tab lists customers by their latest send to the printer, newest first (customers sent
+  before send times were recorded come last). "Sent" means the job was handed to the printer, not
+  that paper came out.
 - On startup, any file left in `waiting`/`sending` state is reset to `new`, so nothing resumes
   printing by surprise after a restart.
 
@@ -135,7 +146,7 @@ All endpoints are served by `server.mjs` directly (no router/framework):
 | `GET` | `/file/:id` | Returns a PDF file (admin/localhost only) |
 | `POST` | `/batch?customer=` | Creates a new batch; an empty name is stored as `#<number>` |
 | `POST` | `/upload?batch=&name=` | Uploads a PDF (raw request body, max 100 MB) |
-| `POST` | `/action` | Performs a queue action; JSON body `{ action, id, printer, orient, duplex, copies }` with `action` one of `print`, `printAll`, `stop`, `again`, `set`, `urgent`, `later`, `removeFile`, `removeBatch` |
+| `POST` | `/action` | Performs a queue action; JSON body `{ action, id, printer, orient, duplex, copies }` with `action` one of `print`, `printAll`, `stop`, `again`, `set`, `urgent`, `later`, `removeFile`, `removeBatch`, `defaultPrinter` (`{ printer }`), `hidePrinter` (`{ printer, hidden }`) |
 
 All mutating requests (`/upload`, `/action`, and `/batch`) require an `x-app: 1` header. Only
 `/action` and `GET /file/:id` additionally require the request to come from the recognized admin

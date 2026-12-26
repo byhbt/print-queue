@@ -19,8 +19,14 @@ CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, batch TEXT, name TEXT, pag
 UPDATE files SET status='new' WHERE status IN ('waiting','sending');`); // nothing prints by surprise after a restart
 const run = (sql, ...a) => db.prepare(sql).run(...a);
 const all = (sql, ...a) => db.prepare(sql).all(...a);
-// queue.db files from older versions have no copies column
-if (!all('PRAGMA table_info(files)').some((c) => c.name === 'copies')) db.exec('ALTER TABLE files ADD COLUMN copies INT DEFAULT 1');
+// queue.db files from older versions lack these columns; old sent files keep an empty sent_at (time unknown)
+const columns = all('PRAGMA table_info(files)').map((c) => c.name);
+if (!columns.includes('copies')) db.exec('ALTER TABLE files ADD COLUMN copies INT DEFAULT 1');
+if (!columns.includes('sent_at')) db.exec('ALTER TABLE files ADD COLUMN sent_at INT');
+db.exec('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT)');
+const getSetting = (key) => all('SELECT value FROM settings WHERE key=?', key)[0]?.value;
+const setSetting = (key, value) => run('INSERT OR REPLACE INTO settings VALUES(?,?)', key, value);
+const hiddenPrinters = () => JSON.parse(getSetting('hiddenPrinters') ?? '[]');
 const pdfPath = (id) => path.join(files, id + '.pdf');
 
 // REAL_PRINT=1 sends jobs to the printer (Windows, needs pdf-to-printer)
@@ -58,8 +64,12 @@ function refreshPrinters() {
 if (process.platform === 'win32') refreshPrinters();
 
 const BAD = /offline|error|paperjam|paperout|paperproblem|notavailable|dooropen|notoner|userintervention|paused|outputbinfull/i;
-const printerList = () => printers.filter((p) => !VIRTUAL.test(p.name))
-  .map((p) => ({ name: p.name, status: p.status, available: !BAD.test(p.status), jobs: p.jobs ?? 0 }));
+const printerList = () => {
+  const hidden = hiddenPrinters();
+  return printers.filter((p) => !VIRTUAL.test(p.name))
+    .map((p) => ({ name: p.name, status: p.status, available: !BAD.test(p.status), hidden: hidden.includes(p.name), jobs: p.jobs ?? 0 }));
+};
+const usable = (name) => printerList().some((p) => p.name === name && p.available && !p.hidden);
 
 async function send1(f, printer) {
   sending.add(printer);
@@ -68,7 +78,7 @@ async function send1(f, printer) {
   const side = !f.duplex ? 'simplex' : f.orient === 'landscape' ? 'duplexshort' : 'duplexlong';
   try {
     await printFile?.(pdfPath(f.id), { printer, side, orientation: f.orient, copies: f.copies });
-    run("UPDATE files SET status='sent' WHERE id=?", f.id);
+    run("UPDATE files SET status='sent', sent_at=? WHERE id=?", Date.now(), f.id);
   } catch (err) {
     console.error('Print failed:', err.message);
     run("UPDATE files SET status='new' WHERE status='waiting' AND printer=?", printer);
@@ -81,7 +91,7 @@ async function send1(f, printer) {
 // send one waiting file to each printer whose Windows queue is empty
 setInterval(() => {
   for (const p of printerList()) {
-    if (!p.available || p.jobs > 0 || sending.has(p.name)) continue;
+    if (!p.available || p.hidden || p.jobs > 0 || sending.has(p.name)) continue;
     const seen = process.platform === 'win32' ? polledAt : Date.now() - 3000;
     if (seen < (lastSent[p.name] ?? 0) + 2000) continue;
     const [f] = all("SELECT f.* FROM files f JOIN batches b ON b.id=f.batch WHERE f.status='waiting' AND f.printer=? ORDER BY b.pos, f.rowid LIMIT 1", p.name);
@@ -94,8 +104,8 @@ function removeFile(id) {
   run('DELETE FROM files WHERE id=?', id);
 }
 
-function act({ action, id, printer, orient, duplex, copies }) {
-  if (['print', 'printAll'].includes(action) && !printerList().some((p) => p.name === printer && p.available)) {
+function act({ action, id, printer, orient, duplex, copies, hidden }) {
+  if (['print', 'printAll', 'defaultPrinter'].includes(action) && !usable(printer)) {
     throw new Error('That printer is not available.');
   }
   const edge = (fn) => all(`SELECT ${fn}(pos) AS v FROM batches`)[0].v;
@@ -106,6 +116,11 @@ function act({ action, id, printer, orient, duplex, copies }) {
   else if (action === 'set') run("UPDATE files SET orient=?, duplex=?, copies=? WHERE id=? AND status='new'", orient === 'landscape' ? 'landscape' : 'portrait', duplex ? 1 : 0, Math.min(Math.max(Math.trunc(copies) || 1, 1), 999), id);
   else if (action === 'urgent') run('UPDATE batches SET pos=? WHERE id=?', edge('min') - 1, id);
   else if (action === 'later') run('UPDATE batches SET pos=? WHERE id=?', edge('max') + 1, id);
+  else if (action === 'defaultPrinter') setSetting('defaultPrinter', printer);
+  else if (action === 'hidePrinter') {
+    const others = hiddenPrinters().filter((n) => n !== printer);
+    setSetting('hiddenPrinters', JSON.stringify(hidden ? [...others, String(printer)] : others));
+  }
   else if (action === 'removeFile') removeFile(id);
   else if (action === 'removeBatch') {
     for (const f of all('SELECT id FROM files WHERE batch=?', id)) removeFile(f.id);
@@ -136,7 +151,7 @@ createServer(async (req, res) => {
       if (url.pathname === '/state') {
         const rows = all('SELECT * FROM files ORDER BY rowid');
         const batches = all('SELECT * FROM batches ORDER BY pos').map((b) => ({ ...b, files: rows.filter((f) => f.batch === b.id) }));
-        return send(200, { admin, real: Boolean(printFile), batches, printers: printerList() });
+        return send(200, { admin, real: Boolean(printFile), batches, printers: printerList(), defaultPrinter: getSetting('defaultPrinter') ?? null });
       }
       const [f] = all('SELECT id FROM files WHERE id=?', url.pathname.slice(6));
       if (admin && f) return send(200, readFileSync(pdfPath(f.id)), 'application/pdf');

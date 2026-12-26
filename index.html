@@ -1,4 +1,5 @@
 <!doctype html>
+<html lang="vi">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hàng chờ in</title>
 <style>html{font-size:19px}body{font-family:system-ui;margin:0;background:#f2f4f7;color:#111}
@@ -10,6 +11,9 @@ button,input,.btn{font:inherit;border:2px solid #98a2b3;border-radius:10px;backg
 button,.btn,summary{cursor:pointer}button:disabled{opacity:.45;cursor:default}
 button.on{background:#1d4ed8;border-color:#1d4ed8;color:#fff;font-weight:700}
 .print{background:#15803d;border-color:#15803d;color:#fff;font-size:1.5rem;font-weight:800;min-height:72px;min-width:240px}
+.print small{display:block;font-size:1rem;font-weight:600}.print.other{background:#b45309;border-color:#b45309}
+.warn{margin:8px 0 0;padding:8px 14px;border:2px solid #b45309;border-radius:10px;background:#fffaeb;color:#7a2e0e;font-weight:700}
+#settings[open]{display:block;padding-bottom:20px}#add{margin-left:10px}#printerSettings{margin-top:14px}#printerSettings .row{max-width:760px;margin-top:8px}
 .stop{background:#b45309;border-color:#b45309;color:#fff;font-weight:700;min-height:60px}
 .danger{color:#b91c1c;border-color:#b91c1c}
 .drop{display:block;border:4px dashed #15803d;border-radius:16px;background:#ecfdf3;padding:18px 16px;margin:10px 0;text-align:center;cursor:pointer;font-size:1.5rem;font-weight:700}
@@ -38,6 +42,7 @@ details summary{display:inline-flex;align-items:center;min-height:48px;padding:0
 <header><div class="bar">
   <div class="row"><h1 id="title"></h1><span id="mode"></span><span class="group right" id="langs"></span></div>
   <div class="row" id="printers" style="margin-top:8px"></div>
+  <div id="printerWarning" class="row warn" role="status" hidden></div>
   <div id="errors" role="alert"></div><p id="notice" hidden></p>
 </div></header>
 <main>
@@ -59,6 +64,7 @@ details summary{display:inline-flex;align-items:center;min-height:48px;padding:0
   <details id="settings"><summary id="settingsTitle"></summary>
     <label><span id="priceLabel"></span> <input id="price" type="number" min="0" value="300"> <span id="currency"></span></label>
     <button id="add"></button>
+    <div id="printerSettings"></div>
   </details>
 </main>
 <script>
@@ -69,16 +75,24 @@ const T = {
     drop: '📄 Kéo tệp PDF vào đây, hoặc bấm để chọn', dropHint: 'Mỗi lần thả là một khách mới. Chưa in cho đến khi bấm nút IN.',
     newCustomer: '➕ Khách mới', customers: '📋 Danh sách khách', customer: 'Tên khách (không bắt buộc)', guest: 'Khách', queue: 'Cần làm', finished: 'Đã xong',
     emptyQueue: 'Không có khách nào đang chờ.', emptyDone: 'Chưa có đơn nào xong.',
-    new: '● Chưa in', waiting: '⏳ Đang chờ', sending: '🖨 Đang in', done: '✓ Xong', problem: '⚠ Có lỗi',
-    files: (n) => n + ' tệp', pages: (n) => n + ' trang', uploading: '⏳ Đang tải tệp…', noFiles: 'Chưa có tệp',
-    fNew: 'Chưa in', fWaiting: (p) => 'Đang chờ máy ' + p, fStuck: (p) => 'Máy ' + p + ' đang lỗi. Bấm DỪNG rồi chọn máy khác.',
+    new: '● Chưa in', waiting: '⏳ Đang chờ', sending: '🖨 Đang in', done: '✓ Đã gửi in', problem: '⚠ Có lỗi',
+    files: (n) => n + ' tệp', pages: (n) => n + ' trang', realPages: (n) => n + ' trang thật', blanks: (n) => n + ' trang trắng thêm',
+    times: (n) => ' × ' + n + ' bản',
+    chooseFirst: 'Chưa chọn máy in. Bấm vào một máy in ở trên.',
+    noDefault: 'Chưa đặt máy in mặc định.', defaultGone: (p) => 'Máy mặc định “' + p + '” đang không dùng được hoặc đã ẩn. Hãy chọn máy khác.',
+    pickedGone: (p) => 'Máy đã chọn “' + p + '” đang không dùng được hoặc đã ẩn. Hãy chọn máy khác.',
+    notDefault: (p) => '⚠ Đang chọn máy KHÁC máy mặc định: ' + p, backToDefault: 'Về máy mặc định',
+    askOther: (p, n) => 'Máy “' + p + '” KHÔNG phải máy mặc định.\nIn ' + n + ' trang trên máy này?',
+    printerSettings: 'Máy in (chọn máy mặc định, ẩn máy không dùng)', makeDefault: 'Đặt làm mặc định', isDefault: '★ Mặc định',
+    hide: 'Ẩn', unhide: 'Hiện lại', hiddenState: 'Đã ẩn', openSettings: '⚙ Cài đặt máy in', uploading: '⏳ Đang tải tệp…', noFiles: 'Chưa có tệp',
+    fNew: 'Chưa in', fWaiting: (p) => 'Đang chờ máy ' + p, fStuck: (p) => 'Máy ' + p + ' đang không dùng được. Bấm DỪNG rồi chọn máy khác.',
     fSending: 'Đang gửi tới máy in', fSent: (p) => 'Đã gửi tới ' + p,
     copies: 'Số bản', fewer: 'Bớt một bản', more: 'Thêm một bản', portrait: 'Dọc', landscape: 'Ngang', one: '1 mặt', two: '2 mặt',
     duplexHint: '2 mặt, lật trang sang trái',
     print: '🖨 IN', printOne: '🖨 In riêng', reprint: '🖨 In lại', stop: '■ Dừng', first: '⬆ Làm trước', later: 'Để sau',
     addFiles: '+ Thêm tệp', more_: '⋯ Khác', remove: '✕ Xóa', removeBatch: '✕ Xóa khách này', again: '↺ Đưa lại để in thêm',
     askFile: (n) => 'Xóa tệp "' + n + '"?', askBatch: (c, n) => 'Xóa "' + c + '" và ' + n + ' tệp?',
-    sentNotice: (c) => '✓ Đã gửi in xong: ' + c,
+    sentNotice: (c) => '✓ Đã gửi tới máy in: ' + c,
     settings: '⚙ Cài đặt', price: 'Giá 1 trang', currency: 'đ', add: 'Thêm khách chưa có tệp',
     close: 'Đóng', ePrinter: 'Máy in này đang không dùng được. Hãy chọn máy khác.', eLarge: 'Tệp quá lớn (tối đa 100 MB).',
     ePdf: (n) => 'Không đọc được "' + n + '". Đây không phải tệp PDF hợp lệ.', eBatch: 'Không tìm thấy khách này.',
@@ -93,9 +107,18 @@ const T = {
     drop: '📄 Drop PDF files here, or click to choose', dropHint: 'Each drop is a new customer. Nothing prints until you press PRINT.',
     newCustomer: '➕ New customer', customers: '📋 Customer list', customer: 'Customer name (optional)', guest: 'Customer', queue: 'To do', finished: 'Done',
     emptyQueue: 'No customers waiting.', emptyDone: 'Nothing finished yet.',
-    new: '● Not printed', waiting: '⏳ Waiting', sending: '🖨 Printing', done: '✓ Done', problem: '⚠ Problem',
-    files: (n) => n + (n === 1 ? ' file' : ' files'), pages: (n) => n + (n === 1 ? ' page' : ' pages'), uploading: '⏳ Adding files…', noFiles: 'No files yet',
-    fNew: 'Not printed', fWaiting: (p) => 'Waiting for ' + p, fStuck: (p) => p + ' has a problem. Press STOP and pick another printer.',
+    new: '● Not printed', waiting: '⏳ Waiting', sending: '🖨 Printing', done: '✓ Sent to printer', problem: '⚠ Problem',
+    files: (n) => n + (n === 1 ? ' file' : ' files'), pages: (n) => n + (n === 1 ? ' page' : ' pages'),
+    realPages: (n) => n + (n === 1 ? ' real page' : ' real pages'), blanks: (n) => n + (n === 1 ? ' added blank page' : ' added blank pages'),
+    times: (n) => ' × ' + n + ' copies',
+    chooseFirst: 'No printer selected. Press a printer above.',
+    noDefault: 'No default printer is set.', defaultGone: (p) => 'The default printer “' + p + '” is unavailable or hidden. Pick another one.',
+    pickedGone: (p) => 'The selected printer “' + p + '” is unavailable or hidden. Pick another one.',
+    notDefault: (p) => '⚠ NOT the default printer: ' + p, backToDefault: 'Back to default',
+    askOther: (p, n) => '“' + p + '” is NOT the default printer.\nPrint ' + n + ' page(s) on it?',
+    printerSettings: 'Printers (choose the default, hide the ones you do not use)', makeDefault: 'Make default', isDefault: '★ Default',
+    hide: 'Hide', unhide: 'Show again', hiddenState: 'Hidden', openSettings: '⚙ Printer settings', uploading: '⏳ Adding files…', noFiles: 'No files yet',
+    fNew: 'Not printed', fWaiting: (p) => 'Waiting for ' + p, fStuck: (p) => p + ' is not available. Press STOP and pick another printer.',
     fSending: 'Sending to the printer', fSent: (p) => 'Sent to ' + p,
     copies: 'Copies', fewer: 'One copy fewer', more: 'One more copy', portrait: 'Portrait', landscape: 'Landscape', one: '1-sided', two: '2-sided',
     duplexHint: '2-sided, open to left',
@@ -119,7 +142,7 @@ const load = (key) => { try { return localStorage.getItem(key); } catch { return
 const save = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
 
 let lang = load('lang') === 'en' ? 'en' : 'vi';
-let chosen = load('printer');
+let picked; // printer chosen for now; without one, the saved default applies
 let done = false, shown = '', state, offline = false, errors = [];
 let flash, scroll, wasDone;
 const opened = new Set(); // "more" menus that stay open across redraws
@@ -198,15 +221,35 @@ async function upload(list, batch) {
   await refresh();
 }
 
+// the shop charges both sides of a sheet, so an odd 2-sided copy gets one blank page added
+function count(files) {
+  let real = 0, blank = 0;
+  for (const f of files) {
+    real += f.pages * f.copies;
+    if (f.duplex && f.pages % 2) blank += f.copies;
+  }
+  return { real, blank, total: real + blank };
+}
+const filePages = (f) => {
+  const blank = f.duplex ? f.pages % 2 : 0;
+  if (!blank && f.copies === 1) return t('pages', f.pages);
+  const one = blank ? t('pages', f.pages) + ' + ' + t('blanks', blank) : t('pages', f.pages);
+  return (blank && f.copies > 1 ? '(' + one + ')' : one) + (f.copies > 1 ? t('times', f.copies) : '') + ' = ' + t('pages', count([f]).total);
+};
+
 // redrawing mid-click or mid-typing would swallow the input, so wait until it is over
 let pressed = false, stale = false;
 function render() {
   if (!state) return;
   if (pressed || document.activeElement?.classList.contains('copies')) return (stale = true);
   stale = false;
-  const { admin, real, batches, printers } = state;
-  const usable = printers.filter((p) => p.available).map((p) => p.name);
-  const printer = () => (usable.includes(chosen) ? chosen : usable[0]);
+  const { admin, real, batches, printers, defaultPrinter } = state;
+  const shownPrinters = printers.filter((p) => p.available && !p.hidden);
+  const usable = shownPrinters.map((p) => p.name);
+  // never fall back to another printer: it could be a much more expensive one
+  const wanted = picked ?? defaultPrinter;
+  const printer = usable.includes(wanted) ? wanted : undefined;
+  const other = Boolean(printer && defaultPrinter && printer !== defaultPrinter);
 
   document.documentElement.lang = lang;
   document.title = $('title').textContent = t('title');
@@ -217,12 +260,42 @@ function render() {
   }
   $('printers').replaceChildren();
   el('strong', t('printer'), $('printers'));
-  for (const p of printers) {
-    const b = button(p.name + ' · ' + (p.available ? t('ready') : '⚠ ' + printerStatus(p.status)), $('printers'),
-      () => { chosen = p.name; save('printer', p.name); render(); }, admin && p.name === printer() ? 'on' : '');
-    b.disabled = !admin || !p.available;
+  for (const p of shownPrinters) {
+    const label = (p.name === defaultPrinter ? '★ ' : '') + p.name + ' · ' + t('ready');
+    const b = button(label, $('printers'), () => { picked = p.name; render(); }, admin && p.name === printer ? 'on' : '');
+    b.disabled = !admin;
   }
   if (!usable.length) el('strong', t('noPrinter'), $('printers'), 'problem badge');
+
+  const warning = $('printerWarning');
+  warning.replaceChildren();
+  const openSettings = () => { $('settings').open = true; $('printerSettings').scrollIntoView({ block: 'center' }); };
+  if (admin && usable.length) {
+    if (!printer) {
+      el('span', !wanted ? t('noDefault') + ' ' + t('chooseFirst') : wanted === defaultPrinter ? t('defaultGone', wanted) : t('pickedGone', wanted), warning);
+    } else if (other) {
+      el('span', t('notDefault', printer), warning);
+      if (usable.includes(defaultPrinter)) button(t('backToDefault'), warning, () => { picked = undefined; render(); });
+    } else if (!defaultPrinter) el('span', t('noDefault'), warning);
+    if (!defaultPrinter) button(t('openSettings'), warning, openSettings);
+  }
+  warning.hidden = !warning.childElementCount;
+
+  $('printerSettings').replaceChildren();
+  el('strong', t('printerSettings'), $('printerSettings'));
+  for (const p of printers) {
+    const row = el('div', '', $('printerSettings'), 'row');
+    el('span', p.name + ' · ' + (p.hidden ? t('hiddenState') : p.available ? t('ready') : '⚠ ' + printerStatus(p.status)), row);
+    const def = button(t(p.name === defaultPrinter ? 'isDefault' : 'makeDefault'), row,
+      () => { picked = undefined; act({ action: 'defaultPrinter', printer: p.name }); }, p.name === defaultPrinter ? 'on right' : 'right');
+    def.disabled = !usable.includes(p.name);
+    button(t(p.hidden ? 'unhide' : 'hide'), row, () => act({ action: 'hidePrinter', printer: p.name, hidden: !p.hidden }));
+  }
+
+  // asks before spending money on a printer that is not the default
+  const print = (files, data) => {
+    if (!other || confirm(t('askOther', printer, count(files).total))) act({ ...data, printer });
+  };
   $('quick').hidden = $('settings').hidden = !admin;
   $('dropTitle').textContent = t('drop');
   $('dropHint').textContent = t('dropHint');
@@ -242,17 +315,19 @@ function render() {
   $('tabNew').className = done ? '' : 'on';
   $('tabDone').className = done ? 'on' : '';
 
-  const list = done ? batches.filter(isDone) : queue;
+  // latest send first; batches sent before times were recorded stay below, in their old order
+  const lastSent = (b) => Math.max(0, ...b.files.map((f) => f.sent_at ?? 0));
+  const list = done ? batches.filter(isDone).sort((a, b) => lastSent(b) - lastSent(a)) : queue;
   $('list').replaceChildren();
   if (!list.length) el('p', done ? t('emptyDone') : t('emptyQueue'), $('list'), 'empty');
-  for (const b of list) card(b, { admin, usable, printer, first: b === list[0] });
+  for (const b of list) card(b, { admin, usable, printer, print, other, first: b === list[0] });
   if (scroll) {
     const box = document.querySelector('[data-id="' + scroll + '"]');
     if (box) { box.scrollIntoView({ block: 'nearest' }); scroll = undefined; }
   }
 }
 
-function card(b, { admin, usable, printer, first }) {
+function card(b, { admin, usable, printer, print, other, first }) {
   const stuck = (f) => f.status === 'waiting' && !usable.includes(f.printer);
   const has = (status) => b.files.some((f) => f.status === status);
   const kind = b.files.some((f) => f.error || stuck(f)) ? 'problem'
@@ -264,14 +339,15 @@ function card(b, { admin, usable, printer, first }) {
   const busy = uploading.has(b.id);
   if (admin && !done) box.dataset.batch = b.id;
 
-  const sheets = b.files.reduce((n, f) => n + f.pages * f.copies, 0);
+  const { real, blank, total } = count(b.files);
   const head = el('div', '', box, 'row');
   el('span', t(kind), head, 'badge');
   el('h2', guestName(b), head);
-  el('span', t('files', b.files.length) + ' · ' + t('pages', sheets) + ' · '
-    + (sheets * $('price').value).toLocaleString(lang === 'vi' ? 'vi-VN' : 'en-US') + ' ' + t('currency'), head, 'total right');
+  el('span', t('files', b.files.length) + ' · '
+    + (blank ? t('realPages', real) + ' + ' + t('blanks', blank) + ' = ' : '') + t('pages', total) + ' · '
+    + (total * $('price').value).toLocaleString(lang === 'vi' ? 'vi-VN' : 'en-US') + ' ' + t('currency'), head, 'total right');
 
-  for (const f of b.files) fileRow(f, b, box, { admin, stuck: stuck(f), printer });
+  for (const f of b.files) fileRow(f, b, box, { admin, stuck: stuck(f), printer, print });
   if (busy) el('p', t('uploading'), box, 'total');
   else if (!b.files.length) el('p', t('noFiles'), box);
   if (!admin) return;
@@ -298,14 +374,15 @@ function card(b, { admin, usable, printer, first }) {
     return;
   }
   if (has('waiting')) button(t('stop'), main, () => act({ action: 'stop', id: b.id }), 'stop');
-  const ready = b.files.filter((f) => f.status === 'new').length;
-  if (ready) {
-    const print = button(t('print') + ' (' + t('files', ready) + ')', main, () => act({ action: 'printAll', id: b.id, printer: printer() }), 'print');
-    print.disabled = busy || !usable.length;
+  const ready = b.files.filter((f) => f.status === 'new');
+  if (ready.length) {
+    const all = button(t('print') + ' (' + t('files', ready.length) + ')', main, () => print(ready, { action: 'printAll', id: b.id }), other ? 'print other' : 'print');
+    el('small', printer ? '→ ' + printer : t('chooseFirst'), all);
+    all.disabled = busy || !printer;
   }
 }
 
-function fileRow(f, b, box, { admin, stuck, printer }) {
+function fileRow(f, b, box, { admin, stuck, printer, print }) {
   const kind = f.error || stuck ? 'problem' : { new: 'new', waiting: 'waiting', sending: 'sending', sent: 'done' }[f.status];
   const row = el('div', '', box, 'row file ' + kind);
   const name = el('div', '', row, 'name');
@@ -314,7 +391,7 @@ function fileRow(f, b, box, { admin, stuck, printer }) {
   let status = stuck ? t('fStuck', f.printer)
     : { new: t('fNew'), waiting: t('fWaiting', f.printer), sending: t('fSending'), sent: t('fSent', f.printer) }[f.status];
   if (f.error) status = f.error.startsWith('Print failed:') ? t('ePrint') : explain(f.error);
-  const info = el('small', t('pages', f.pages) + ' · ' + status, name);
+  const info = el('small', filePages(f) + ' · ' + status, name);
   if (f.error) info.title = f.error;
 
   const editable = admin && !done && f.status === 'new';
@@ -326,16 +403,16 @@ function fileRow(f, b, box, { admin, stuck, printer }) {
       act({ action: 'set', id: f.id, orient: f.orient, duplex: f.duplex, copies: f.copies });
       render();
     };
-    const count = (n) => set({ copies: Math.min(Math.max(Math.trunc(n) || 1, 1), 999) });
+    const setCopies = (n) => set({ copies: Math.min(Math.max(Math.trunc(n) || 1, 1), 999) });
     el('span', t('copies'), row);
     const stepper = el('span', '', row, 'group');
-    button('−', stepper, () => count(f.copies - 1), 'step').title = t('fewer');
+    button('−', stepper, () => setCopies(f.copies - 1), 'step').title = t('fewer');
     const input = Object.assign(el('input', '', stepper, 'copies'), { type: 'text', inputMode: 'numeric', value: f.copies, ariaLabel: t('copies') });
     input.onfocus = () => input.select();
-    input.onchange = () => count(input.value);
+    input.onchange = () => setCopies(input.value);
     input.onkeydown = (e) => { if (e.key === 'Enter') input.blur(); };
     input.onblur = () => setTimeout(() => { if (stale) render(); });
-    button('+', stepper, () => count(f.copies + 1), 'step').title = t('more');
+    button('+', stepper, () => setCopies(f.copies + 1), 'step').title = t('more');
     const orient = el('span', '', row, 'group');
     for (const o of ['portrait', 'landscape']) button(t(o), orient, () => set({ orient: o }), f.orient === o ? 'on' : '');
     const sides = el('span', '', row, 'group');
@@ -345,8 +422,8 @@ function fileRow(f, b, box, { admin, stuck, printer }) {
   if (!admin || done) return;
   // the big button covers a single new file
   if (f.status === 'sent' || (f.status === 'new' && b.files.length > 1)) {
-    const print = button(t(f.status === 'sent' ? 'reprint' : 'printOne'), row, () => act({ action: 'print', id: f.id, printer: printer() }));
-    print.disabled = !printer();
+    const one = button(t(f.status === 'sent' ? 'reprint' : 'printOne'), row, () => print([f], { action: 'print', id: f.id }));
+    one.disabled = !printer;
   }
   button(t('remove'), row, () => { if (confirm(t('askFile', f.name))) act({ action: 'removeFile', id: f.id }); }, 'danger');
 }
