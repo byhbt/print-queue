@@ -16,7 +16,7 @@ mkdirSync(files, { recursive: true });
 const db = new DatabaseSync(path.join(root, 'queue.db'));
 db.exec(`CREATE TABLE IF NOT EXISTS batches(id TEXT PRIMARY KEY, customer TEXT, pos REAL);
 CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, batch TEXT, name TEXT, pages INT,
-  orient TEXT DEFAULT 'portrait', duplex INT DEFAULT 0, status TEXT DEFAULT 'new', printer TEXT, error TEXT);
+  orient TEXT DEFAULT 'portrait', duplex INT DEFAULT 1, status TEXT DEFAULT 'new', printer TEXT, error TEXT);
 UPDATE files SET status='new' WHERE status IN ('waiting','sending');`); // nothing prints by surprise after a restart
 const run = (sql, ...a) => db.prepare(sql).run(...a);
 const all = (sql, ...a) => db.prepare(sql).all(...a);
@@ -259,7 +259,7 @@ createServer(async (req, res) => {
       if (preparing.has(batch) || coverFor(batch)) throw new Error('Batch cover is already in progress.');
       const id = randomUUID();
       writeFileSync(pdfPath(id), data);
-      run('INSERT INTO files(id,batch,name,pages) VALUES(?,?,?,?)', id, batch, name, pages);
+      run("INSERT INTO files(id,batch,name,pages,orient,duplex) VALUES(?,?,?,?,'portrait',1)", id, batch, name, pages);
       return send(200, { id });
     }
     if (url.pathname === '/action' && admin) {

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PDFDocument } from 'pdf-lib';
+import { DatabaseSync } from 'node:sqlite';
 import { coverLines, makeCover } from '../cover.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -31,6 +32,13 @@ test('sheet accounting, Unicode, and one-page limit', async () => {
 test('covered batches dispatch first, isolate printers, stop, retry and restart', { timeout: 60000 }, async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'print-queue-cover-'));
   for (const f of ['server.mjs', 'cover.mjs', 'index.html']) copyFileSync(path.join(root, f), path.join(dir, f));
+  const legacy = new DatabaseSync(path.join(dir, 'queue.db'));
+  legacy.exec(`CREATE TABLE batches(id TEXT PRIMARY KEY, customer TEXT, pos REAL);
+    CREATE TABLE files(id TEXT PRIMARY KEY, batch TEXT, name TEXT, pages INT,
+      orient TEXT DEFAULT 'portrait', duplex INT DEFAULT 0, status TEXT DEFAULT 'new', printer TEXT, error TEXT);
+    INSERT INTO batches VALUES('legacy-batch','Synthetic legacy',0);
+    INSERT INTO files(id,batch,name,pages,orient,duplex) VALUES('legacy-file','legacy-batch','old.pdf',1,'landscape',0);`);
+  legacy.close();
   // Exercise two printers and shorten only the simulated printer polling cooldown.
   const server = readFileSync(path.join(dir, 'server.mjs'), 'utf8')
     .replace("{ name: 'Demo printer B', status: 'Offline' }", "{ name: 'Demo printer B', status: 'Normal' }")
@@ -97,10 +105,22 @@ export async function print(file, options) {
   const getBatch = async (id) => (await state()).batches.find((b) => b.id === id);
   start();
   await wait(state);
+  const old = (await getBatch('legacy-batch')).files[0];
+  assert.equal(old.orient, 'landscape');
+  assert.equal(old.duplex, 0);
+  await action({ action: 'hidePrinter', printer: 'Demo printer A', hidden: true });
+  assert.equal((await action({ action: 'printAll', id: 'legacy-batch', printer: 'Demo printer A' })).status, 400);
+  assert.equal((await getBatch('legacy-batch')).files[0].status, 'new');
+  await action({ action: 'hidePrinter', printer: 'Demo printer A', hidden: false });
   const a = await batch('Nguyễn Test'), b = await batch('Synthetic B'), c = await batch('Synthetic C');
   const f1 = await upload(a, 'Một.pdf', 3), f2 = await upload(a, 'Two.pdf', 4);
   const other = await upload(b, 'Other.pdf', 1);
   const later = await upload(c, 'Later.pdf', 1);
+  const fresh = (await getBatch(a)).files.find((f) => f.id === f2);
+  assert.equal(fresh.orient, 'portrait');
+  assert.equal(fresh.duplex, 1);
+  await action({ action: 'set', id: f2, copies: 1, duplex: 0, orient: 'portrait' });
+  assert.equal((await getBatch(a)).files.find((f) => f.id === f2).duplex, 0);
   await action({ action: 'set', id: f1, copies: 2, duplex: 1, orient: 'landscape' });
   assert.equal((await action({ action: 'printAll', id: a, printer: 'Demo printer A', cover: true })).status, 200);
   assert.equal((await action({ action: 'printAll', id: a, printer: 'Demo printer A', cover: true })).status, 400);
@@ -117,6 +137,8 @@ export async function print(file, options) {
   assert.equal(aCalls[0].copies, 1);
   assert.equal(aCalls[1].side, 'duplexshort');
   assert.equal(aCalls[1].copies, 2);
+  assert.equal(aCalls[2].side, 'simplex');
+  assert.equal(aCalls[3].side, 'duplexlong');
   assert(first.some((c) => c.id === other + '.pdf'));
   assert(!readFileSync(log, 'utf8').includes('Nguyễn'));
 
@@ -158,6 +180,8 @@ export async function print(file, options) {
   assert.equal(restarted.cover, null);
   assert(restarted.files.every((f) => f.status === 'new'));
   assert(restarted.files.some((f) => f.error));
+  assert.equal(restarted.files.find((f) => f.id === f2).duplex, 0);
+  assert.equal((await getBatch('legacy-batch')).files[0].duplex, 0);
   await stop();
   start(false);
   await wait(state);
