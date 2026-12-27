@@ -18,7 +18,8 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
   - drop (or pick) PDF files in the "New customer" section to create a new customer; the name is
     optional (unnamed customers are numbered). Nothing prints until the Print button is pressed.
   - drop files onto a customer card (or use "Add files") to add to that customer
-  - set copies, orientation and duplex (1-sided / 2-sided) per file before printing
+  - set copies, orientation and duplex (1-sided / 2-sided) per file before printing; new
+    uploads default to portrait and 2-sided, without changing settings on existing files
   - pick a printer at the top, then print a whole customer or a single file
   - optionally check the stapling list before printing a customer: a separate one-sided sheet is
     sent first, showing the customer and the queued files in order with copies and sheet counts
@@ -45,7 +46,8 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
   smaller customer batches. Sheet counts assume each file starts on a new sheet and the printer
   honors the requested copies and one-/two-sided settings. External print jobs or printer/driver
   settings can affect physical output; check the pile before stapling.
-- The printer list at the top shows only printers that are available and not hidden. The default
+- The printer list at the top shows only printers that are available and not hidden; disconnected
+  printers and their status remain visible in Settings, where they can also be hidden. The default
   printer and hidden printers are saved on PC 1 in `queue.db`. The app never switches to another
   printer by itself: with no default set, or when the chosen printer becomes unavailable or hidden,
   printing is disabled until a printer is picked. Printing on a printer other than the default asks
@@ -151,6 +153,8 @@ There is no build step, linter, or CI configuration. `node --test tests/cover.te
 the list and queue with synthetic PDFs, an isolated temporary database, and a mock printer.
 It does not test a real printer. For manual checks, copy the application files to an isolated
 directory and use synthetic data; never start the test server against the shop's database.
+The Copilot app repository configuration provides manual dependency installation and test scripts;
+it deliberately does not start the server against the repository database.
 
 ## API overview
 

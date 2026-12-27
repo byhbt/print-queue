@@ -1,0 +1,5 @@
+scripts:
+  - name: Install PDF dependencies
+    command: npm install --no-save --package-lock=false pdf-lib @pdf-lib/fontkit
+  - name: Run tests
+    command: node --test tests/cover.test.mjs tests/printer-ui.test.mjs
