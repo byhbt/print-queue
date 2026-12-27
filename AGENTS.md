@@ -5,10 +5,10 @@ Guidance for AI coding agents (and humans) working in this repository.
 ## Project overview
 
 `print-queue` is a tiny LAN print-queue manager for a print shop, built as a single Node.js
-server (`server.mjs`) plus a single static HTML page (`index.html`). One machine ("PC 1") runs
+server (`server.mjs`), a cover-sheet helper (`cover.mjs`), and a single static HTML page (`index.html`). One machine ("PC 1") runs
 the server and is treated as the admin console; other machines on the LAN can load the same page
-read-only. There is **no package.json, no build step, no bundler/framework, no test suite, no
-linter, and no CI configuration** in this repo. Full behavioral details are in `README.md`.
+read-only. There is **no package.json, no build step, no bundler/framework, no linter, and no
+CI configuration** in this repo. Full behavioral details are in `README.md`.
 
 ## Print-shop workflow and operator UX
 
@@ -38,8 +38,10 @@ linter, and no CI configuration** in this repo. Full behavioral details are in `
 server.mjs        Entire backend: HTTP server, SQLite schema/queries, printer polling + job
                    dispatch loop, request routing/handlers (no router library).
 index.html         Entire frontend: inline <style> + inline <script>, no separate JS/CSS files.
-start.bat          Windows launcher, simulated printing; `npm i pdf-lib` if missing.
-start-real.bat      Windows launcher, real printing; `npm i pdf-lib pdf-to-printer`, sets
+cover.mjs          Unicode single-page stapling list and sheet accounting.
+tests/cover.test.mjs Isolated synthetic cover and print-queue tests.
+start.bat          Windows launcher, simulated printing; installs PDF dependencies if missing.
+start-real.bat      Windows launcher, real printing; installs PDF and printer dependencies, sets
                     REAL_PRINT=1.
 uploads/            Runtime data: uploaded PDFs as <uuid>.pdf. Currently committed to git.
 queue.db            Runtime data: SQLite database file. Currently committed to git.
@@ -53,12 +55,13 @@ tracked.
 ## How to run / verify changes
 
 ```bash
-npm install pdf-lib          # required; no package.json tracks this
+npm install pdf-lib @pdf-lib/fontkit  # required; no package.json tracks these
+node --test tests/cover.test.mjs     # isolated synthetic PDFs and mock printer
 node server.mjs              # simulated printing, listens on :3000
 REAL_PRINT=1 node server.mjs # real printing (Windows only; needs `npm i pdf-to-printer`)
 ```
 
-There are no automated tests. Validate changes manually:
+The automated tests use an isolated temporary database and synthetic PDFs. For manual checks:
 - Never start the server from the repository root for testing: it opens `queue.db` and resets
   `waiting`/`sending` files to `new` on startup. That database and the PDFs in `uploads/` may
   contain customer data.
@@ -81,9 +84,9 @@ There are no automated tests. Validate changes manually:
 
 - **Needs a Node.js version that ships `node:sqlite`'s `DatabaseSync`** (Node 22.5+; stable
   since Node 23). Don't assume older Node runtimes work.
-- **No `package.json` exists.** Dependencies (`pdf-lib`, and optionally `pdf-to-printer`) are
-  expected to be installed ad hoc — the `.bat` scripts do `npm i pdf-lib` /
-  `npm i pdf-to-printer` on demand by checking for their folders under `node_modules`. If you add
+- **No `package.json` exists.** Dependencies (`pdf-lib`, `@pdf-lib/fontkit`, and optionally
+  `pdf-to-printer`) are expected to be installed ad hoc — the `.bat` scripts install them
+  on demand by checking for their folders under `node_modules`. If you add
   a new dependency, update both `.bat` scripts' install checks (and consider whether a
   `package.json` is now warranted — but don't add one unprompted, since the project currently
   works without it).
