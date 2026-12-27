@@ -1,6 +1,6 @@
 // Run: node server.mjs   (PC 1: http://localhost:3000)
 import { createServer } from 'node:http';
-import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { networkInterfaces } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 import { DatabaseSync } from 'node:sqlite';
 import { PDFDocument } from 'pdf-lib';
+import { makeCover } from './cover.mjs';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const files = path.join(root, 'uploads');
 mkdirSync(files, { recursive: true });
@@ -28,6 +29,29 @@ const getSetting = (key) => all('SELECT value FROM settings WHERE key=?', key)[0
 const setSetting = (key, value) => run('INSERT OR REPLACE INTO settings VALUES(?,?)', key, value);
 const hiddenPrinters = () => JSON.parse(getSetting('hiddenPrinters') ?? '[]');
 const pdfPath = (id) => path.join(files, id + '.pdf');
+db.exec('CREATE TABLE IF NOT EXISTS covers(batch TEXT PRIMARY KEY, printer TEXT, id TEXT, status TEXT)');
+for (const c of all('SELECT * FROM covers')) {
+  run("UPDATE files SET error='Cover stopped. Discard the cover and print again.' WHERE id=(SELECT id FROM files WHERE batch=? AND status='new' ORDER BY rowid LIMIT 1)", c.batch);
+}
+for (const name of readdirSync(files)) if (/^cover-[0-9a-f-]+\.pdf$/.test(name)) rmSync(path.join(files, name), { force: true });
+db.exec('DELETE FROM covers');
+const preparing = new Set();
+const coverFor = (batch) => all('SELECT * FROM covers WHERE batch=?', batch)[0];
+function clearCover(batch) {
+  const c = coverFor(batch);
+  if (!c) return;
+  rmSync(pdfPath(c.id), { force: true });
+  run('DELETE FROM covers WHERE batch=?', batch);
+}
+function releaseCover(batch) {
+  if (!all("SELECT 1 FROM files WHERE batch=? AND status IN ('waiting','sending')", batch).length) clearCover(batch);
+}
+function failCovers(printer) {
+  for (const c of all('SELECT * FROM covers WHERE printer=?', printer)) {
+    run("UPDATE files SET error='Cover or batch print failed. Discard the cover and print again.' WHERE id=(SELECT id FROM files WHERE batch=? AND status='new' ORDER BY rowid LIMIT 1)", c.batch);
+    clearCover(c.batch);
+  }
+}
 
 // REAL_PRINT=1 sends jobs to the printer (Windows, needs pdf-to-printer)
 let printFile;
@@ -80,12 +104,30 @@ async function send1(f, printer) {
     await printFile?.(pdfPath(f.id), { printer, side, orientation: f.orient, copies: f.copies });
     run("UPDATE files SET status='sent', sent_at=? WHERE id=?", Date.now(), f.id);
   } catch (err) {
-    console.error('Print failed:', err.message);
+    console.error('Print failed.');
     run("UPDATE files SET status='new' WHERE status='waiting' AND printer=?", printer);
     run("UPDATE files SET status='new', error=? WHERE id=?", 'Print failed: ' + err.message, f.id);
+    failCovers(printer);
   }
+  releaseCover(f.batch);
   sending.delete(printer);
   lastSent[printer] = Date.now();
+}
+
+async function sendCover(c) {
+  sending.add(c.printer);
+  run("UPDATE covers SET status='sending' WHERE batch=?", c.batch);
+  try {
+    await printFile?.(pdfPath(c.id), { printer: c.printer, side: 'simplex', orientation: 'portrait', copies: 1 });
+    run("UPDATE covers SET status='sent' WHERE batch=?", c.batch);
+    releaseCover(c.batch);
+  } catch {
+    console.error('Cover print failed.');
+    run("UPDATE files SET status='new' WHERE status='waiting' AND printer=?", c.printer);
+    failCovers(c.printer);
+  }
+  sending.delete(c.printer);
+  lastSent[c.printer] = Date.now();
 }
 
 // send one waiting file to each printer whose Windows queue is empty
@@ -94,8 +136,15 @@ setInterval(() => {
     if (!p.available || p.hidden || p.jobs > 0 || sending.has(p.name)) continue;
     const seen = process.platform === 'win32' ? polledAt : Date.now() - 3000;
     if (seen < (lastSent[p.name] ?? 0) + 2000) continue;
-    const [f] = all("SELECT f.* FROM files f JOIN batches b ON b.id=f.batch WHERE f.status='waiting' AND f.printer=? ORDER BY b.pos, f.rowid LIMIT 1", p.name);
-    if (f) send1(f, p.name);
+    const [reserved] = all("SELECT * FROM covers WHERE printer=? AND status='sent'", p.name);
+    const [f] = reserved
+      ? all("SELECT * FROM files WHERE batch=? AND status='waiting' AND printer=? ORDER BY rowid LIMIT 1", reserved.batch, p.name)
+      : all("SELECT f.* FROM files f JOIN batches b ON b.id=f.batch WHERE f.status='waiting' AND f.printer=? ORDER BY b.pos, f.rowid LIMIT 1", p.name);
+    if (f) {
+      const cover = coverFor(f.batch);
+      if (cover?.status === 'waiting') sendCover(cover);
+      else if (!cover || cover.status === 'sent') send1(f, p.name);
+    } else if (reserved) releaseCover(reserved.batch);
   }
 }, 1000);
 
@@ -104,14 +153,46 @@ function removeFile(id) {
   run('DELETE FROM files WHERE id=?', id);
 }
 
-function act({ action, id, printer, orient, duplex, copies, hidden }) {
+async function act({ action, id, printer, orient, duplex, copies, hidden, cover }) {
   if (['print', 'printAll', 'defaultPrinter'].includes(action) && !usable(printer)) {
     throw new Error('That printer is not available.');
   }
   const edge = (fn) => all(`SELECT ${fn}(pos) AS v FROM batches`)[0].v;
+  const file = ['print', 'set', 'removeFile'].includes(action) ? all('SELECT batch FROM files WHERE id=?', id)[0] : null;
+  const batch = file?.batch ?? (['printAll', 'stop', 'again', 'removeBatch'].includes(action) ? id : null);
+  if (batch && (preparing.has(batch) || coverFor(batch)) && action !== 'stop') throw new Error('Batch cover is already in progress.');
+  if (action === 'stop' && preparing.has(batch)) throw new Error('Batch cover is already in progress.');
   if (action === 'print') run("UPDATE files SET status='waiting', printer=?, error=NULL WHERE id=? AND status IN ('new','sent')", printer, id);
-  else if (action === 'printAll') run("UPDATE files SET status='waiting', printer=?, error=NULL WHERE batch=? AND status='new'", printer, id);
-  else if (action === 'stop') run("UPDATE files SET status='new' WHERE batch=? AND status='waiting'", id);
+  else if (action === 'printAll') {
+    if (cover) {
+      if (all("SELECT 1 FROM files WHERE batch=? AND status IN ('waiting','sending')", id).length) throw new Error('Stop or finish the batch before adding a cover.');
+      const [b] = all('SELECT * FROM batches WHERE id=?', id);
+      const selected = all("SELECT * FROM files WHERE batch=? AND status='new' ORDER BY rowid", id);
+      if (!b || !selected.length) throw new Error('No new files to print.');
+      preparing.add(id);
+      let coverId, transaction = false;
+      try {
+        const data = await makeCover(b.customer, selected);
+        coverId = 'cover-' + randomUUID();
+        writeFileSync(pdfPath(coverId), data);
+        db.exec('BEGIN');
+        transaction = true;
+        run('INSERT INTO covers VALUES(?,?,?,?)', id, printer, coverId, 'waiting');
+        run("UPDATE files SET status='waiting', printer=?, error=NULL WHERE batch=? AND status='new'", printer, id);
+        db.exec('COMMIT');
+        transaction = false;
+      } catch (e) {
+        if (transaction) db.exec('ROLLBACK');
+        if (coverId) rmSync(pdfPath(coverId), { force: true });
+        throw e;
+      } finally { preparing.delete(id); }
+    } else run("UPDATE files SET status='waiting', printer=?, error=NULL WHERE batch=? AND status='new'", printer, id);
+  }
+  else if (action === 'stop') {
+    run("UPDATE files SET status='new' WHERE batch=? AND status='waiting'", id);
+    if (coverFor(id)) run("UPDATE files SET error='Cover stopped. Discard the cover and print again.' WHERE id=(SELECT id FROM files WHERE batch=? AND status='new' ORDER BY rowid LIMIT 1)", id);
+    if (coverFor(id)?.status !== 'sending') releaseCover(id);
+  }
   else if (action === 'again') run("UPDATE files SET status='new' WHERE batch=? AND status='sent'", id);
   else if (action === 'set') run("UPDATE files SET orient=?, duplex=?, copies=? WHERE id=? AND status='new'", orient === 'landscape' ? 'landscape' : 'portrait', duplex ? 1 : 0, Math.min(Math.max(Math.trunc(copies) || 1, 1), 999), id);
   else if (action === 'urgent') run('UPDATE batches SET pos=? WHERE id=?', edge('min') - 1, id);
@@ -150,7 +231,7 @@ createServer(async (req, res) => {
       if (url.pathname === '/') return send(200, readFileSync(path.join(root, 'index.html')), 'text/html; charset=utf-8');
       if (url.pathname === '/state') {
         const rows = all('SELECT * FROM files ORDER BY rowid');
-        const batches = all('SELECT * FROM batches ORDER BY pos').map((b) => ({ ...b, files: rows.filter((f) => f.batch === b.id) }));
+        const batches = all('SELECT * FROM batches ORDER BY pos').map((b) => ({ ...b, cover: coverFor(b.id)?.status ?? null, files: rows.filter((f) => f.batch === b.id) }));
         return send(200, { admin, real: Boolean(printFile), batches, printers: printerList(), defaultPrinter: getSetting('defaultPrinter') ?? null });
       }
       const [f] = all('SELECT id FROM files WHERE id=?', url.pathname.slice(6));
@@ -170,24 +251,26 @@ createServer(async (req, res) => {
       const name = url.searchParams.get('name') ?? '';
       const batch = url.searchParams.get('batch');
       if (!all('SELECT 1 FROM batches WHERE id=?', batch).length) throw new Error('Batch not found.');
+      if (preparing.has(batch) || coverFor(batch)) throw new Error('Batch cover is already in progress.');
       const data = await body(req, 100 * 1024 * 1024);
       let pages;
       try { pages = (await PDFDocument.load(data, { ignoreEncryption: true })).getPageCount(); }
       catch { throw new Error(name + ' is not a readable PDF.'); }
+      if (preparing.has(batch) || coverFor(batch)) throw new Error('Batch cover is already in progress.');
       const id = randomUUID();
       writeFileSync(pdfPath(id), data);
       run('INSERT INTO files(id,batch,name,pages) VALUES(?,?,?,?)', id, batch, name, pages);
       return send(200, { id });
     }
     if (url.pathname === '/action' && admin) {
-      act(JSON.parse(await body(req, 10000)));
+      await act(JSON.parse(await body(req, 10000)));
       return send(200, {});
     }
     send(403, { error: 'Only PC 1 can do this.' });
   } catch (err) {
     send(400, { error: err.message });
   }
-}).listen(3000, '0.0.0.0', () => {
+}).listen(Number(process.env.PORT || 3000), '0.0.0.0', () => {
   console.log(printFile ? 'REAL printing is ON' : 'Print is SIMULATED');
   console.log('PC 1: http://localhost:3000');
   for (const n of Object.values(networkInterfaces()).flat()) {

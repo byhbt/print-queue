@@ -20,6 +20,8 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
   - drop files onto a customer card (or use "Add files") to add to that customer
   - set copies, orientation and duplex (1-sided / 2-sided) per file before printing
   - pick a printer at the top, then print a whole customer or a single file
+  - optionally check the stapling list before printing a customer: a separate one-sided sheet is
+    sent first, showing the customer and the queued files in order with copies and sheet counts
   - under "Settings": choose the default printer and hide printers that are not used
   - stop a batch that is waiting to print, or send a finished batch back to the queue
   - reorder batches ("Serve first"; "Later" is under "More")
@@ -31,6 +33,18 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
   editable and remembered in the browser via `localStorage`. Billable pages are pages × copies,
   plus one blank page per copy for each 2-sided file with an odd page count (11 pages are billed as
   12). The added pages are shown separately.
+- The optional list costs one extra physical sheet, **excluded from the displayed estimate**.
+  The operator decides how to handle that cost. It is not included in customer file totals.
+- A list covers only the `new` files queued by that batch print, not previous or future prints.
+  The app reserves that printer for the listed files until they are sent; other printers remain
+  usable. Stop, print failure, or restart invalidates the list: discard any printed list and
+  select the option again when retrying the remaining files. A job already being sent may still
+  print after Stop. The app cannot cancel or verify paper already in the printer.
+- Lists use a system Unicode font (Arial on Windows). Unsupported characters or a list that does
+  not fit on one legible page are reported before anything is queued; split large lists into
+  smaller customer batches. Sheet counts assume each file starts on a new sheet and the printer
+  honors the requested copies and one-/two-sided settings. External print jobs or printer/driver
+  settings can affect physical output; check the pile before stapling.
 - The printer list at the top shows only printers that are available and not hidden. The default
   printer and hidden printers are saved on PC 1 in `queue.db`. The app never switches to another
   printer by itself: with no default set, or when the chosen printer becomes unavailable or hidden,
@@ -66,8 +80,9 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
   module (`DatabaseSync`) — no external database driver. **Requires a recent Node.js version
   that ships `node:sqlite`** (Node 22.5+, stable since Node 23; this project was built/tested
   against Node 26).
-- **PDF handling:** [`pdf-lib`](https://www.npmjs.com/package/pdf-lib) to read PDF page counts on
-  upload.
+- **PDF handling:** [`pdf-lib`](https://www.npmjs.com/package/pdf-lib) to read PDF page counts and
+  create lists, and [`@pdf-lib/fontkit`](https://www.npmjs.com/package/@pdf-lib/fontkit) to embed
+  a Unicode system font.
 - **Real printing (optional):** [`pdf-to-printer`](https://www.npmjs.com/package/pdf-to-printer),
   loaded dynamically only when `REAL_PRINT=1` (Windows only).
 - **Frontend:** a single static `index.html` with inline vanilla JavaScript — no framework,
@@ -79,6 +94,7 @@ There is no `package.json` in this repository; dependencies are installed ad hoc
 
 ```
 server.mjs        Node HTTP server: batches/files API, SQLite storage, printer polling/dispatch
+cover.mjs         Single-page stapling list generation and sheet accounting
 index.html         Static frontend (served at "/"), polls /state and renders the queue UI
 start.bat          Windows launcher for simulated printing (installs pdf-lib if missing)
 start-real.bat      Windows launcher for real printing (installs pdf-lib + pdf-to-printer,
@@ -93,7 +109,7 @@ This repo has no `package.json`/lockfile, so install the dependencies manually (
 `.bat` scripts do it for you on Windows — see below):
 
 ```bash
-npm install pdf-lib
+npm install pdf-lib @pdf-lib/fontkit
 # only needed on Windows if you want real printing:
 npm install pdf-to-printer
 ```
@@ -131,9 +147,10 @@ Once running, the server listens on port `3000`:
 
 ## Build / test
 
-There is no build step and no automated test suite, linter, or CI configuration in this
-repository. Verify changes manually by running the server and exercising the UI/API (see
-"Running" above).
+There is no build step, linter, or CI configuration. `node --test tests/cover.test.mjs` exercises
+the list and queue with synthetic PDFs, an isolated temporary database, and a mock printer.
+It does not test a real printer. For manual checks, copy the application files to an isolated
+directory and use synthetic data; never start the test server against the shop's database.
 
 ## API overview
 
@@ -146,7 +163,7 @@ All endpoints are served by `server.mjs` directly (no router/framework):
 | `GET` | `/file/:id` | Returns a PDF file (admin/localhost only) |
 | `POST` | `/batch?customer=` | Creates a new batch; an empty name is stored as `#<number>` |
 | `POST` | `/upload?batch=&name=` | Uploads a PDF (raw request body, max 100 MB) |
-| `POST` | `/action` | Performs a queue action; JSON body `{ action, id, printer, orient, duplex, copies }` with `action` one of `print`, `printAll`, `stop`, `again`, `set`, `urgent`, `later`, `removeFile`, `removeBatch`, `defaultPrinter` (`{ printer }`), `hidePrinter` (`{ printer, hidden }`) |
+| `POST` | `/action` | Performs a queue action; JSON body `{ action, id, printer, orient, duplex, copies, cover }` with `action` one of `print`, `printAll` (optional Boolean `cover`), `stop`, `again`, `set`, `urgent`, `later`, `removeFile`, `removeBatch`, `defaultPrinter` (`{ printer }`), `hidePrinter` (`{ printer, hidden }`) |
 
 All mutating requests (`/upload`, `/action`, and `/batch`) require an `x-app: 1` header. Only
 `/action` and `GET /file/:id` additionally require the request to come from the recognized admin

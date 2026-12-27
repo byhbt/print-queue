@@ -34,6 +34,8 @@ section{border-left-color:var(--c);scroll-margin:150px 0 20px}
 .group>:first-child{border-radius:10px 0 0 10px}.group>:last-child{border-radius:0 10px 10px 0}
 .copies{width:76px;text-align:center;font-weight:700}.step{min-width:48px;font-size:1.3rem}
 .actions{margin-top:12px}
+.coverChoice{display:flex;align-items:center;gap:8px;max-width:440px;font-weight:700}
+.coverChoice input{min-height:28px;width:28px;flex:none}
 details summary{display:inline-flex;align-items:center;min-height:48px;padding:0 12px;color:#475467}details[open]{display:flex;gap:10px;flex-wrap:wrap}
 #errors p,#notice{margin:8px 0 0;padding:10px 14px;border-radius:10px;font-weight:700}
 #errors p{background:#fee4e2;color:#912018;border:2px solid #b91c1c}#notice{background:#d1fadf;color:#05603a}
@@ -89,6 +91,15 @@ const T = {
     fSending: 'Đang gửi tới máy in', fSent: (p) => 'Đã gửi tới ' + p,
     copies: 'Số bản', fewer: 'Bớt một bản', more: 'Thêm một bản', portrait: 'Dọc', landscape: 'Ngang', one: '1 mặt', two: '2 mặt',
     duplexHint: '2 mặt, lật trang sang trái',
+    cover: 'In tờ danh sách đóng gáy trước (1 tờ thêm, chưa tính vào giá)',
+    coverActive: 'Đang in danh sách và tệp; nếu dừng hoặc lỗi, bỏ danh sách và chọn in lại.',
+    eCoverFit: 'Danh sách không vừa một trang. Hãy chia tệp thành các khách nhỏ hơn.',
+    eCoverText: 'Danh sách có ký tự không được hỗ trợ. Hãy đổi tên khách hoặc tệp.',
+    eCoverFont: 'Không tìm thấy phông chữ cho danh sách.',
+    eCoverBusy: 'Danh sách của khách đang được xử lý. Hãy chờ hoặc dừng.',
+    eCoverWait: 'Hãy dừng hoặc chờ các tệp đang in trước khi thêm danh sách.',
+    eCoverEmpty: 'Không thể liệt kê PDF không có trang hoặc không có tệp mới.',
+    eCoverFailed: 'In danh sách hoặc tệp bị lỗi. Bỏ danh sách cũ, chọn danh sách rồi IN lại.',
     print: '🖨 IN', printOne: '🖨 In riêng', reprint: '🖨 In lại', stop: '■ Dừng', first: '⬆ Làm trước', later: 'Để sau',
     addFiles: '+ Thêm tệp', more_: '⋯ Khác', remove: '✕ Xóa', removeBatch: '✕ Xóa khách này', again: '↺ Đưa lại để in thêm',
     askFile: (n) => 'Xóa tệp "' + n + '"?', askBatch: (c, n) => 'Xóa "' + c + '" và ' + n + ' tệp?',
@@ -122,6 +133,15 @@ const T = {
     fSending: 'Sending to the printer', fSent: (p) => 'Sent to ' + p,
     copies: 'Copies', fewer: 'One copy fewer', more: 'One more copy', portrait: 'Portrait', landscape: 'Landscape', one: '1-sided', two: '2-sided',
     duplexHint: '2-sided, open to left',
+    cover: 'Print stapling list first (1 extra sheet, excluded from estimate)',
+    coverActive: 'Printing the list and files; if stopped or failed, discard the list and select it again.',
+    eCoverFit: 'The list will not fit on one page. Split the files into smaller batches.',
+    eCoverText: 'The list contains unsupported characters. Rename the customer or file.',
+    eCoverFont: 'The font for the list is unavailable.',
+    eCoverBusy: 'This batch list is in progress. Wait or stop it.',
+    eCoverWait: 'Stop or finish the batch before adding a list.',
+    eCoverEmpty: 'Cannot list an empty PDF or print without new files.',
+    eCoverFailed: 'The list or batch failed. Discard the old list, select a list and PRINT again.',
     print: '🖨 PRINT', printOne: '🖨 Just this', reprint: '🖨 Print again', stop: '■ Stop', first: '⬆ Serve first', later: 'Later',
     addFiles: '+ Add files', more_: '⋯ More', remove: '✕ Delete', removeBatch: '✕ Delete this customer', again: '↺ Back to queue to print more',
     askFile: (n) => 'Delete the file "' + n + '"?', askBatch: (c, n) => 'Delete "' + c + '" and ' + n + ' file(s)?',
@@ -147,6 +167,7 @@ let done = false, shown = '', state, offline = false, errors = [];
 let flash, scroll, wasDone;
 const opened = new Set(); // "more" menus that stay open across redraws
 const uploading = new Map();
+const covers = new Set();
 $('price').value = load('price') || 300;
 
 const t = (key, ...a) => (typeof T[lang][key] === 'function' ? T[lang][key](...a) : T[lang][key]);
@@ -159,6 +180,14 @@ function explain(m) {
   if (m.startsWith('File is too large')) return t('eLarge');
   if (m.endsWith(' is not a readable PDF.')) return t('ePdf', m.slice(0, -' is not a readable PDF.'.length));
   if (m === 'Batch not found.') return t('eBatch');
+  if (m === 'Cover does not fit on one page.') return t('eCoverFit');
+  if (m === 'Cover contains unsupported characters.') return t('eCoverText');
+  if (m === 'Cover font is unavailable.') return t('eCoverFont');
+  if (m === 'Batch cover is already in progress.') return t('eCoverBusy');
+  if (m === 'Stop or finish the batch before adding a cover.') return t('eCoverWait');
+  if (m === 'Cover cannot list an empty PDF.' || m === 'No new files to print.') return t('eCoverEmpty');
+  if (m === 'Cover or batch print failed. Discard the cover and print again.') return t('eCoverFailed');
+  if (m === 'Cover stopped. Discard the cover and print again.') return t('eCoverFailed');
   if (m === 'Forbidden' || m === 'Only PC 1 can do this.') return t('eAdmin');
   if (/failed to fetch|networkerror|load failed/i.test(m)) return t('eNet');
   if (m === 'no-file') return t('eNoFile');
@@ -202,6 +231,7 @@ async function newBatch() {
 // without a batch id the files start a new customer
 async function upload(list, batch) {
   if (!list.length) return fail('no-file');
+  if (batch && state?.batches.find((b) => b.id === batch)?.cover) return fail('Batch cover is already in progress.');
   clearErrors();
   const fresh = !batch;
   if (fresh && !(batch = await newBatch())) return;
@@ -294,7 +324,10 @@ function render() {
 
   // asks before spending money on a printer that is not the default
   const print = (files, data) => {
-    if (!other || confirm(t('askOther', printer, count(files).total))) act({ ...data, printer });
+    if (!other || confirm(t('askOther', printer, count(files).total + (data.cover ? 1 : 0)))) {
+      act({ ...data, printer });
+      if (data.cover) covers.delete(data.id);
+    }
   };
   $('quick').hidden = $('settings').hidden = !admin;
   $('dropTitle').textContent = t('drop');
@@ -348,6 +381,7 @@ function card(b, { admin, usable, printer, print, other, first }) {
     + (total * $('price').value).toLocaleString(lang === 'vi' ? 'vi-VN' : 'en-US') + ' ' + t('currency'), head, 'total right');
 
   for (const f of b.files) fileRow(f, b, box, { admin, stuck: stuck(f), printer, print });
+  if (b.cover) el('p', t('coverActive'), box, 'warn');
   if (busy) el('p', t('uploading'), box, 'total');
   else if (!b.files.length) el('p', t('noFiles'), box);
   if (!admin) return;
@@ -355,7 +389,8 @@ function card(b, { admin, usable, printer, print, other, first }) {
   const actions = el('div', '', box, 'row actions');
   if (!done) {
     const add = el('label', t('addFiles'), actions, 'btn row');
-    const pick = Object.assign(el('input', '', add), { type: 'file', accept: '.pdf', multiple: true, hidden: true });
+    const pick = Object.assign(el('input', '', add), { type: 'file', accept: '.pdf', multiple: true, hidden: true, disabled: !!b.cover });
+    if (b.cover) { add.style.opacity = '.45'; add.setAttribute('aria-disabled', 'true'); }
     pick.onchange = () => upload([...pick.files], b.id);
     if (!first) button(t('first'), actions, () => { flash = scroll = b.id; act({ action: 'urgent', id: b.id }); });
   }
@@ -364,9 +399,10 @@ function card(b, { admin, usable, printer, print, other, first }) {
   more.ontoggle = () => (more.open ? opened.add(b.id) : opened.delete(b.id));
   el('summary', t('more_'), more);
   if (!done) button(t('later'), more, () => act({ action: 'later', id: b.id }));
-  button(t('removeBatch'), more, () => {
+  const removeBatch = button(t('removeBatch'), more, () => {
     if (confirm(t('askBatch', guestName(b), b.files.length))) act({ action: 'removeBatch', id: b.id });
   }, 'danger');
+  removeBatch.disabled = !!b.cover;
 
   const main = el('div', '', actions, 'row right');
   if (done) {
@@ -376,9 +412,13 @@ function card(b, { admin, usable, printer, print, other, first }) {
   if (has('waiting')) button(t('stop'), main, () => act({ action: 'stop', id: b.id }), 'stop');
   const ready = b.files.filter((f) => f.status === 'new');
   if (ready.length) {
-    const all = button(t('print') + ' (' + t('files', ready.length) + ')', main, () => print(ready, { action: 'printAll', id: b.id }), other ? 'print other' : 'print');
+    const label = el('label', '', main, 'coverChoice');
+    const check = Object.assign(el('input', '', label), { type: 'checkbox', checked: covers.has(b.id), disabled: !!b.cover });
+    check.onchange = () => check.checked ? covers.add(b.id) : covers.delete(b.id);
+    el('span', t('cover'), label);
+    const all = button(t('print') + ' (' + t('files', ready.length) + ')', main, () => print(ready, { action: 'printAll', id: b.id, cover: covers.has(b.id) }), other ? 'print other' : 'print');
     el('small', printer ? '→ ' + printer : t('chooseFirst'), all);
-    all.disabled = busy || !printer;
+    all.disabled = busy || !printer || !!b.cover;
   }
 }
 
@@ -394,7 +434,7 @@ function fileRow(f, b, box, { admin, stuck, printer, print }) {
   const info = el('small', filePages(f) + ' · ' + status, name);
   if (f.error) info.title = f.error;
 
-  const editable = admin && !done && f.status === 'new';
+  const editable = admin && !done && f.status === 'new' && !b.cover;
   if (!editable) {
     el('span', t('copies') + ': ' + f.copies + ' · ' + t(f.orient) + ' · ' + t(f.duplex ? 'two' : 'one'), row);
   } else {
@@ -423,9 +463,10 @@ function fileRow(f, b, box, { admin, stuck, printer, print }) {
   // the big button covers a single new file
   if (f.status === 'sent' || (f.status === 'new' && b.files.length > 1)) {
     const one = button(t(f.status === 'sent' ? 'reprint' : 'printOne'), row, () => print([f], { action: 'print', id: f.id }));
-    one.disabled = !printer;
+    one.disabled = !printer || !!b.cover;
   }
-  button(t('remove'), row, () => { if (confirm(t('askFile', f.name))) act({ action: 'removeFile', id: f.id }); }, 'danger');
+  const remove = button(t('remove'), row, () => { if (confirm(t('askFile', f.name))) act({ action: 'removeFile', id: f.id }); }, 'danger');
+  remove.disabled = !!b.cover;
 }
 
 // tell the owner where a customer went when their card leaves the queue
