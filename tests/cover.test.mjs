@@ -31,7 +31,7 @@ test('sheet accounting, Unicode, and one-page limit', async () => {
 
 test('covered batches dispatch first, isolate printers, stop, retry and restart', { timeout: 60000 }, async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'print-queue-cover-'));
-  for (const f of ['server.mjs', 'cover.mjs', 'index.html']) copyFileSync(path.join(root, f), path.join(dir, f));
+  for (const f of ['server.mjs', 'cover.mjs', 'print-options.mjs', 'index.html']) copyFileSync(path.join(root, f), path.join(dir, f));
   const legacy = new DatabaseSync(path.join(dir, 'queue.db'));
   legacy.exec(`CREATE TABLE batches(id TEXT PRIMARY KEY, customer TEXT, pos REAL);
     CREATE TABLE files(id TEXT PRIMARY KEY, batch TEXT, name TEXT, pages INT,
@@ -40,7 +40,18 @@ test('covered batches dispatch first, isolate printers, stop, retry and restart'
     INSERT INTO files(id,batch,name,pages,orient,duplex) VALUES('legacy-file','legacy-batch','old.pdf',1,'landscape',0);`);
   legacy.close();
   // Exercise two printers and shorten only the simulated printer polling cooldown.
-  const server = readFileSync(path.join(dir, 'server.mjs'), 'utf8')
+  let server = readFileSync(path.join(dir, 'server.mjs'), 'utf8');
+  const printStart = server.indexOf('let printFile;');
+  const printEnd = server.indexOf('const sending = new Set();', printStart);
+  assert(printStart !== -1 && printEnd !== -1);
+  server = server.slice(0, printStart) + `let printFile;
+let sumatraPdfPath;
+if (process.env.REAL_PRINT === '1') {
+  const lib = await import('pdf-to-printer');
+  printFile = (lib.default ?? lib).print;
+}
+` + server.slice(printEnd);
+  server = server
     .replace("{ name: 'Demo printer B', status: 'Offline' }", "{ name: 'Demo printer B', status: 'Normal' }")
     .replace('Date.now() - 3000', 'Date.now() - 100')
     .replace(' + 2000) continue;', ' + 50) continue;');
@@ -137,6 +148,8 @@ export async function print(file, options) {
   assert.equal(aCalls[0].copies, 1);
   assert.equal(aCalls[1].side, 'duplexshort');
   assert.equal(aCalls[1].copies, 2);
+  assert.equal(aCalls[1].orientation, 'landscape');
+  assert.equal(aCalls[1].scale, 'fit');
   assert.equal(aCalls[2].side, 'simplex');
   assert.equal(aCalls[3].side, 'duplexlong');
   assert(first.some((c) => c.id === other + '.pdf'));
