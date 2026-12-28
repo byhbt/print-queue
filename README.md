@@ -107,8 +107,8 @@ index.html         Static frontend (served at "/"), polls /state and renders the
 start.bat          Windows launcher for simulated printing (installs pdf-lib if missing)
 start-real.bat      Windows launcher for real printing (installs pdf-lib + pdf-to-printer,
                     verifies the pinned SumatraPDF engine, sets REAL_PRINT=1)
-uploads/            Uploaded PDFs, stored as <uuid>.pdf (runtime data, currently committed)
-queue.db            SQLite database file (runtime data, currently committed)
+uploads/            Uploaded PDFs, stored as <uuid>.pdf (local runtime data; ignored by git)
+queue.db            Local SQLite database, created/migrated at startup; ignored with sidecars
 ```
 
 ## Setup
@@ -121,6 +121,15 @@ npm install pdf-lib @pdf-lib/fontkit
 # only needed on Windows if you want real printing:
 npm install pdf-to-printer
 ```
+
+## Upgrading without losing shop data
+
+Stop the server before upgrading and back up both `queue.db` and the `uploads/` directory. Extract
+the release files over the existing application without deleting or replacing either runtime-data
+path. For a fresh application directory, copy the existing database and uploads directory from the
+old installation before the first start. The release does not include shop data; if no database is
+present, startup creates a new empty database and initializes or migrates its schema. Keep the
+backup until the queue and uploaded files are confirmed in the upgraded app.
 
 ## Running
 

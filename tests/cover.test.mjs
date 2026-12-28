@@ -29,6 +29,58 @@ test('sheet accounting, Unicode, and one-page limit', async () => {
   await assert.rejects(makeCover('A', [{ ...files[0], pages: 0 }]), /empty PDF/);
 });
 
+test('server creates the full schema in a clean runtime directory', { timeout: 30000 }, async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'print-queue-schema-'));
+  for (const f of ['server.mjs', 'cover.mjs', 'print-options.mjs', 'index.html']) copyFileSync(path.join(root, f), path.join(dir, f));
+  mkdirSync(path.join(dir, 'node_modules'));
+  for (const pkg of ['pdf-lib', '@pdf-lib']) symlinkSync(path.join(root, 'node_modules', pkg), path.join(dir, 'node_modules', pkg), 'dir');
+  const port = await new Promise((resolve) => {
+    const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); });
+  });
+  const proc = spawn(process.execPath, ['server.mjs'], {
+    cwd: dir,
+    env: { ...process.env, PORT: String(port), REAL_PRINT: '0' },
+    stdio: 'ignore',
+  });
+  t.after(async () => {
+    if (proc.exitCode === null) {
+      const exited = new Promise((resolve) => proc.once('exit', resolve));
+      proc.kill('SIGTERM');
+      await exited;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const base = `http://127.0.0.1:${port}`;
+  let state;
+  const end = Date.now() + 10000;
+  while (Date.now() < end) {
+    try {
+      const response = await fetch(base + '/state');
+      if (response.ok) {
+        state = await response.json();
+        break;
+      }
+    } catch {}
+    await delay(100);
+  }
+  assert.deepEqual(state?.batches, []);
+  assert(existsSync(path.join(dir, 'uploads')));
+
+  const db = new DatabaseSync(path.join(dir, 'queue.db'));
+  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+    .all().map((row) => row.name);
+  assert.deepEqual(tables, ['batches', 'covers', 'files', 'settings']);
+  const columns = (table) => db.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name);
+  assert.deepEqual(columns('batches'), ['id', 'customer', 'pos']);
+  assert.deepEqual(columns('covers'), ['batch', 'printer', 'id', 'status']);
+  assert.deepEqual(columns('files'), [
+    'id', 'batch', 'name', 'pages', 'orient', 'duplex', 'status', 'printer', 'error', 'copies', 'sent_at',
+  ]);
+  assert.deepEqual(columns('settings'), ['key', 'value']);
+  db.close();
+});
+
 test('covered batches dispatch first, isolate printers, stop, retry and restart', { timeout: 60000 }, async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'print-queue-cover-'));
   for (const f of ['server.mjs', 'cover.mjs', 'print-options.mjs', 'index.html']) copyFileSync(path.join(root, f), path.join(dir, f));
@@ -116,6 +168,16 @@ export async function print(file, options) {
   const getBatch = async (id) => (await state()).batches.find((b) => b.id === id);
   start();
   await wait(state);
+  const migrated = new DatabaseSync(path.join(dir, 'queue.db'));
+  const migratedColumns = migrated.prepare('PRAGMA table_info(files)').all().map((row) => row.name);
+  assert(migratedColumns.includes('copies'));
+  assert(migratedColumns.includes('sent_at'));
+  assert.deepEqual(
+    migrated.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('settings','covers') ORDER BY name")
+      .all().map((row) => row.name),
+    ['covers', 'settings'],
+  );
+  migrated.close();
   const old = (await getBatch('legacy-batch')).files[0];
   assert.equal(old.orient, 'landscape');
   assert.equal(old.duplex, 0);
