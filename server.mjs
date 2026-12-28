@@ -1,15 +1,16 @@
 // Run: node server.mjs   (PC 1: http://localhost:3000)
 import { createServer } from 'node:http';
-import { readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { networkInterfaces } from 'node:os';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { DatabaseSync } from 'node:sqlite';
 import { PDFDocument } from 'pdf-lib';
 import { makeCover } from './cover.mjs';
+import { printOptions } from './print-options.mjs';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const files = path.join(root, 'uploads');
 mkdirSync(files, { recursive: true });
@@ -55,7 +56,31 @@ function failCovers(printer) {
 
 // REAL_PRINT=1 sends jobs to the printer (Windows, needs pdf-to-printer)
 let printFile;
+let sumatraPdfPath;
 if (process.env.REAL_PRINT === '1') {
+  const osArch = process.env.PROCESSOR_ARCHITEW6432 || process.env.PROCESSOR_ARCHITECTURE;
+  const arch = osArch === 'ARM64' ? 'arm64' : osArch === 'AMD64' ? 'x64' : process.arch;
+  const runtime = {
+    x64: {
+      name: 'SumatraPDF-prerel-64.exe',
+      sha256: 'dcd3b67bd678a1c8ac4fea75c90ed00da958a205713ca8be98b9b08e9dceb3e5',
+    },
+    arm64: {
+      name: 'SumatraPDF-prerel-arm64.exe',
+      sha256: '38ae60f9db92931a37ed0e02fd8a3fe09050c0a5f3dbedbfc4f832dce068cadf',
+    },
+  }[arch];
+  if (process.platform !== 'win32' || !runtime) {
+    throw new Error('Real printing requires 64-bit Windows (x64 or ARM64).');
+  }
+  sumatraPdfPath = process.env.SUMATRA_PDF_PATH || path.join(root, '.print-runtime', runtime.name);
+  if (!existsSync(sumatraPdfPath)) {
+    throw new Error('Verified SumatraPDF is missing. Start real printing with start-real.bat.');
+  }
+  const hash = createHash('sha256').update(readFileSync(sumatraPdfPath)).digest('hex');
+  if (hash !== runtime.sha256) {
+    throw new Error('Verified SumatraPDF checksum does not match. Start real printing with start-real.bat.');
+  }
   const lib = await import('pdf-to-printer');
   printFile = (lib.default ?? lib).print;
 }
@@ -99,9 +124,8 @@ async function send1(f, printer) {
   sending.add(printer);
   run("UPDATE files SET status='sending', error=NULL WHERE id=?", f.id);
   // open to left: flip on the long edge for portrait, the short edge for landscape
-  const side = !f.duplex ? 'simplex' : f.orient === 'landscape' ? 'duplexshort' : 'duplexlong';
   try {
-    await printFile?.(pdfPath(f.id), { printer, side, orientation: f.orient, copies: f.copies });
+    await printFile?.(pdfPath(f.id), printOptions(f, printer, sumatraPdfPath));
     run("UPDATE files SET status='sent', sent_at=? WHERE id=?", Date.now(), f.id);
   } catch (err) {
     console.error('Print failed.');

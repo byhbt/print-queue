@@ -64,7 +64,13 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
   printer. Useful for trying out the UI/workflow without touching hardware.
 - **Real printing:** set the environment variable `REAL_PRINT=1` before starting the server. This
   requires the optional [`pdf-to-printer`](https://www.npmjs.com/package/pdf-to-printer) package
-  and only works on Windows, since actual printing goes through it.
+  and only works on 64-bit Windows. The real-print launcher also downloads and verifies a pinned
+  official SumatraPDF pre-release build; its print-settings path sets the selected per-file
+  orientation on the Windows print job and fits the page to the printable area. No printer
+  defaults are changed.
+- **Orientation:** choose Portrait or Landscape per PDF before printing. Each uploaded PDF has one
+  orientation setting; split a PDF with mixed portrait and landscape pages into separate files
+  before upload.
 
 ### Printer discovery
 
@@ -100,7 +106,7 @@ cover.mjs         Single-page stapling list generation and sheet accounting
 index.html         Static frontend (served at "/"), polls /state and renders the queue UI
 start.bat          Windows launcher for simulated printing (installs pdf-lib if missing)
 start-real.bat      Windows launcher for real printing (installs pdf-lib + pdf-to-printer,
-                    sets REAL_PRINT=1)
+                    verifies the pinned SumatraPDF engine, sets REAL_PRINT=1)
 uploads/            Uploaded PDFs, stored as <uuid>.pdf (runtime data, currently committed)
 queue.db            SQLite database file (runtime data, currently committed)
 ```
@@ -126,9 +132,16 @@ node server.mjs
 
 Real printing (Windows only, actually sends jobs to installed printers):
 
-```bash
-REAL_PRINT=1 node server.mjs
+```text
+Run start-real.bat
 ```
+
+The launcher is required for landscape jobs: it provides a pinned SumatraPDF build that applies
+the requested orientation to the job's printer DEVMODE. To launch the server manually, set
+`REAL_PRINT=1` and `SUMATRA_PDF_PATH` to the verified executable under `.print-runtime` first.
+Before relying on it at the shop, print a synthetic landscape PDF and confirm the printer's job
+properties show Landscape and the page fills the sheet; this path cannot be verified without the
+shop's Windows driver and printer.
 
 On Windows you can instead double-click one of the provided scripts, which install missing
 dependencies automatically and then launch the server:
@@ -149,10 +162,12 @@ Once running, the server listens on port `3000`:
 
 ## Build / test
 
-There is no build step, linter, or CI configuration. `node --test tests/cover.test.mjs` exercises
-the list and queue with synthetic PDFs, an isolated temporary database, and a mock printer.
-It does not test a real printer. For manual checks, copy the application files to an isolated
-directory and use synthetic data; never start the test server against the shop's database.
+There is no build step, linter, or CI configuration. Run
+`node --test tests/cover.test.mjs tests/print-options.test.mjs` for the synthetic cover/queue tests
+and per-job print-options tests. The queue tests use an isolated temporary database and mock
+printer; none of these tests exercise a real printer. For manual checks, copy the application files
+to an isolated directory and use synthetic data; never start the test server against the shop's
+database.
 The Copilot app repository configuration provides manual dependency installation and test scripts;
 it deliberately does not start the server against the repository database.
 
