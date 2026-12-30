@@ -20,13 +20,17 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
   - drop files onto a customer card (or use "Add files") to add to that customer
   - set copies, orientation and duplex (1-sided / 2-sided) per file before printing; new
     uploads default to portrait and 2-sided, without changing settings on existing files
+  - optionally choose the pages to print for a file, such as `2-3` or `1,3-5` (all pages are
+    printed by default); see "Page ranges" below
   - print a whole customer or a single file on the default printer, or press **▾** next to the
     Print button to pick another printer for that customer only
   - print the stapling list before a customer's files (ticked automatically when the batch print has
     more than one file and nothing from that customer is still printing; the operator's own tick or
     untick is kept until the page is reloaded): a separate one-sided sheet is
     sent first, with a Vietnamese table of the queued files in order, copies, orientation, print
-    sides, blank and billable sides, physical sheets and sheet ranges for stapling
+    sides, blank and billable sides, physical sheets and sheet ranges for stapling. It also shows the
+    date and time it was sent to print ("Ngày giờ gửi in", PC 1's clock at the PRINT press), which is
+    not proof of when, or whether, the paper came out
   - under "Settings": choose the default printer and hide printers that are not used
   - stop a batch that is waiting to print, or send a finished batch back to the queue
   - reorder batches ("Serve first"; "Later" is under "More")
@@ -35,7 +39,7 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
 - Jobs are dispatched automatically: once a file is marked `waiting`, the server sends it to the
   assigned printer as soon as that printer is idle (its Windows print queue is empty).
 - A live price estimate (billable pages × price-per-page) is shown per batch; the price per page is
-  editable and remembered in the browser via `localStorage`. Billable pages are pages × copies,
+  editable and remembered in the browser via `localStorage`. Billable pages are selected pages × copies,
   plus one blank page per copy for each 2-sided file with an odd page count (11 pages are billed as
   12). The added pages are shown separately.
 - The optional list costs one extra physical sheet, **excluded from the displayed estimate**.
@@ -65,6 +69,16 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
   that paper came out.
 - On startup, any file left in `waiting`/`sending` state is reset to `new`, so nothing resumes
   printing by surprise after a restart.
+
+### Page ranges
+
+Every file prints all its pages by default. "Choose pages…" on a file opens a "Pages" box, and
+"Print all pages" clears it. The selection is saved with the file and editable only while it is not
+printing. Use page numbers and ranges separated by commas, within the file's page count, in
+increasing order without repeats or overlaps (`3,1`, `5-3` and `1-3,3` are rejected, as are pages
+past the end). While the box holds an invalid value, that file cannot be printed. Only the selected
+pages count towards price, blank backs, sheets and the stapling list. Two-sided printing treats the
+selection as one continuous document, so `1,3` prints page 3 on the back of page 1.
 
 ### Printing modes
 

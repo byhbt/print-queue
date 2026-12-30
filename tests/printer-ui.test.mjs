@@ -31,8 +31,9 @@ const printer = (name, available, hidden = false) => ({ name, available, hidden,
 const file = (id, status = 'new') => ({ id, name: id + '.pdf', pages: 2, copies: 1, duplex: 1, orient: 'portrait', status });
 const batch = (id, ...files) => ({ id, customer: 'Synthetic ' + id, cover: null, files });
 
-// runs the page script against a minimal DOM; `calls` collects the actions it would send
-function load(sample) {
+// runs the page script against a minimal DOM; `calls` collects the actions it would send,
+// unless `fetch` is given, which keeps the real request queue
+function load(sample, fetch) {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
   const elements = new Map();
@@ -46,13 +47,14 @@ function load(sample) {
   const calls = [], confirmations = [];
   const ctx = createContext({
     document, localStorage: { getItem() { return null; }, setItem() {} },
-    fetch: () => new Promise(() => {}), setInterval() {}, setTimeout() {}, clearTimeout() {},
+    fetch: fetch ?? (() => new Promise(() => {})), setInterval() {}, setTimeout() {}, clearTimeout() {},
     confirm: (message) => { confirmations.push(message); return false; }, calls,
   });
   runInContext(script, ctx);
   ctx.sample = sample;
   const render = () => runInContext('state=sample; pressed=false; render()', ctx);
-  runInContext("lang='en'; act=(data)=>calls.push(data)", ctx);
+  runInContext("lang='en'", ctx);
+  if (!fetch) runInContext('act=(data)=>calls.push(data)', ctx);
   const card = (id = 'batch') => document.getElementById('list').children.find((e) => e.dataset.id === id);
   const find = (id, key) => allChildren(card(id)).find((e) => e.dataset.focus === key + ':' + id);
   const caret = (id = 'batch') => find(id, 'caret');
@@ -184,6 +186,138 @@ test('a printer picked for one batch covers its files only and leaves the defaul
   button('🖨 Print again').click();
   assert.equal(calls.at(-1).printer, 'A');
 });
+
+test('the page box stays closed until asked for, keeps entries across redraws, and closes on all pages', () => {
+  const sample = {
+    admin: true, real: false, defaultPrinter: 'A', printers: [printer('A', true)],
+    batches: [batch('batch', { ...file('one'), pages: 11 }, { ...file('two'), pages: 8, page_range: '2-3' })],
+  };
+  const { ctx, calls, render, card } = load(sample);
+  const find = (key) => allChildren(card()).find((e) => e.dataset.focus === key);
+  const poll = () => { ctx.sample = structuredClone(ctx.sample); render(); };
+
+  render();
+  assert.equal(find('range:one'), undefined);
+  assert.equal(find('range:two').value, '2-3'); // a saved selection is never hidden
+
+  find('pages:one').click();
+  poll();
+  assert.equal(find('range:one').value, '');
+  find('range:one').value = '12';
+  find('range:one').onchange();
+  poll();
+  assert.equal(find('range:one').value, '12');
+  assert.match(card().textContent, /Invalid pages/);
+
+  find('all:one').click();
+  assert.equal(find('range:one'), undefined);
+  assert.doesNotMatch(card().textContent, /Invalid pages/);
+  assert.equal(calls.length, 0);
+
+  find('all:two').click();
+  assert.equal(calls.at(-1).range, '');
+  assert.equal(find('range:two'), undefined);
+});
+
+test('page range drives the estimate, and an invalid one blocks printing', () => {
+  const ui = load({
+    admin: true, real: false, defaultPrinter: 'A', printers: [printer('A', true)],
+    batches: [batch('batch', { ...file('one'), pages: 11, copies: 2 }, file('two'))],
+  });
+  const { calls, render, card, print } = ui;
+  const find = (key) => allChildren(card()).find((e) => e.dataset.focus === key);
+  const box = () => find('range:one');
+  const type = (value) => { const input = box(); input.value = value; input.onchange(); };
+  const row = (text) => allChildren(card()).find((e) => e.tagName === 'button' && e.textContent === text);
+
+  render();
+  assert.match(card().textContent, /26 pages/);
+  find('pages:one').click();
+  type(' 1, 3 - 4 ');
+  assert.equal(calls.at(-1).range, '1,3-4');
+  assert.match(card().textContent, /pages 1,3-4 chosen \(original PDF: 11 pages\): \(3 PDF pages \+ 1 blank page\) × 2 copies = 8 pages/);
+  assert.match(card().textContent, /10 pages · 3,000 VND/);
+
+  type('3,1');
+  const sent = calls.length;
+  assert.equal(box().value, '3,1');
+  assert.match(card().textContent, /Invalid pages, cannot print yet/);
+  assert.equal(print().disabled, true);
+  assert.equal(row('🖨 Just this').disabled, true);
+  print().click();
+  assert.equal(calls.length, sent);
+
+  type('');
+  assert.equal(calls.at(-1).range, '');
+  assert.equal(print().disabled, false);
+  print().click();
+  assert.deepEqual({ ...calls.at(-1).ranges }, { one: '', two: '' });
+});
+
+// types into a page box the way a browser does: redraws wait, and `change` comes only on leaving it
+function correcting(fetch) {
+  const sample = {
+    admin: true, real: false, defaultPrinter: 'A', printers: [printer('A', true)],
+    batches: [batch('batch', { ...file('one'), pages: 11 }, file('two'))],
+  };
+  const ui = load(sample, fetch && ((url, options) => fetch(url, options, sample)));
+  ui.render();
+  const elements = () => allChildren(ui.card());
+  const input = () => elements().find((e) => e.dataset.focus === 'range:one');
+  const single = () => elements().find((e) => e.tagName === 'button' && e.textContent === '🖨 Just this');
+  const type = (value) => { const box = input(); box.value = value; box.oninput(); };
+  elements().find((e) => e.dataset.focus === 'pages:one').click();
+  input().value = '12';
+  input().onchange(); // an invalid entry, already shown as such
+  runInContext('pressed=true', ui.ctx);
+  return { ...ui, input, single, type };
+}
+
+test('correcting a page range needs a single print click, and invalid text stays blocked', () => {
+  const ui = correcting();
+  const all = ui.print(), one = ui.single();
+  const blocked = () => [all.disabled, one.disabled];
+  assert.deepEqual(blocked(), [true, true]);
+
+  ui.type('2-');
+  assert.deepEqual(blocked(), [true, true]);
+  ui.type('2-3');
+  assert.deepEqual(blocked(), [false, false]);
+  ui.type('99'); // changed back before leaving the box
+  assert.deepEqual(blocked(), [true, true]);
+  all.click();
+  assert.equal(ui.calls.length, 0);
+
+  ui.type('2-3');
+  ui.input().onchange(); // clicking PRINT leaves the box first
+  all.click();
+  assert.deepEqual(ui.calls.map((c) => c.action), ['set', 'printAll']);
+  assert.equal(ui.calls[1].ranges.one, '2-3');
+});
+
+for (const fails of [false, true]) {
+  test(fails ? 'nothing is queued when saving the corrected range fails' : 'printing is queued only after the corrected range is saved', async () => {
+    const sent = [];
+    let finishSave;
+    const ui = correcting(async (url, options, sample) => {
+      if (url === '/state') return { text: async () => JSON.stringify(sample) };
+      const data = JSON.parse(options.body);
+      sent.push(data.action);
+      if (data.action === 'set') await new Promise((done) => (finishSave = done));
+      const ok = !(fails && data.action === 'set');
+      return { ok, json: async () => (ok ? {} : { error: 'Synthetic save failure' }) };
+    });
+    ui.type('2-3');
+    ui.input().onchange();
+    ui.print().click();
+    await new Promise(setImmediate);
+    assert.deepEqual(sent, ['set']);
+    finishSave();
+    await runInContext('chain', ui.ctx);
+    assert.deepEqual(sent, fails ? ['set'] : ['set', 'printAll']);
+    if (fails) assert.match(ui.document.getElementById('errors').textContent, /Synthetic save failure/);
+  });
+}
 
 test('stapling list is ticked for several new files and keeps the operator choice', () => {
   const ui = load({
