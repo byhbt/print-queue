@@ -1,30 +1,109 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import fontkit from '@pdf-lib/fontkit';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, rgb } from 'pdf-lib';
 
-export function coverLines(customer, files) {
+export function coverRows(files) {
   if (files.some((f) => !Number.isSafeInteger(f.pages) || f.pages < 1)) throw new Error('Cover cannot list an empty PDF.');
-  const lines = [
-    'DANH SÁCH ĐÓNG GÁY / STAPLING LIST',
-    'Khách / Customer: ' + customer,
-    'Theo thứ tự gửi in / In print order:',
-  ];
-  let sheet = 1;
-  files.forEach((f, i) => {
-    const perCopy = f.duplex ? Math.ceil(f.pages / 2) : f.pages;
-    const sheets = perCopy * f.copies;
-    lines.push(`${i + 1}. ${f.name}`,
-      `   ${f.pages} pages x ${f.copies} copies; ${f.duplex ? '2-sided' : '1-sided'}; ${perCopy} sheets/copy; ${sheets} sheets total`,
-      `   Sheets ${sheet}-${sheet + sheets - 1}${f.duplex && f.pages % 2 ? '; 1 blank back per copy' : ''}`);
-    sheet += sheets;
+  let next = 1;
+  return files.map((f, i) => {
+    const real = f.pages * f.copies;
+    const blank = f.duplex && f.pages % 2 ? f.copies : 0;
+    const sheets = (f.duplex ? Math.ceil(f.pages / 2) : f.pages) * f.copies;
+    const row = {
+      cells: [String(i + 1), f.name, String(f.pages), String(f.copies),
+        f.orient === 'landscape' ? 'Ngang' : 'Dọc', f.duplex ? '2 mặt' : '1 mặt',
+        String(blank), String(real + blank), String(sheets), `${next}–${next + sheets - 1}`],
+      real, blank, billable: real + blank, sheets,
+    };
+    next += sheets;
+    return row;
   });
-  lines.push('Số tờ trên không tính tờ danh sách / Sheet numbers exclude this list.');
-  return lines;
+}
+
+// Layout is measured at a fixed readable size; no text is omitted or shrunk to make it fit.
+export function coverLayout(customer, files, font, face) {
+  const rows = coverRows(files);
+  const width = 595.28, height = 841.89, left = 30, right = width - 30;
+  const size = 9.5, leading = 12.5, padding = 4;
+  const widths = [25, 185, 40, 36, 45, 39, 37, 44, 40, right - left - 491];
+  const headers = [
+    ['Số', 'TT'], ['Tên tệp'], ['Trang', 'PDF', '/ bản'], ['Số', 'bản'], ['Hướng'], ['In'],
+    ['Mặt', 'trắng'], ['Mặt tính', 'tiền'], ['Tờ', 'giấy'], ['Thứ tự', 'tờ'],
+  ];
+  const texts = [], boxes = [];
+  const normalize = (value) => {
+    const text = String(value).normalize('NFC');
+    if (/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(text)
+      || [...text].some((c) => !face.hasGlyphForCodePoint(c.codePointAt(0)))) {
+      throw new Error('Cover contains unsupported characters.');
+    }
+    return text;
+  };
+  const wrap = (value, maxWidth, fontSize = size) => {
+    const text = normalize(value);
+    const lines = [];
+    let line = '';
+    for (const { segment: c } of new Intl.Segmenter('vi', { granularity: 'grapheme' }).segment(text)) {
+      if (font.widthOfTextAtSize(line + c, fontSize) > maxWidth) {
+        if (!line) throw new Error('Cover does not fit on one page.');
+        const space = line.lastIndexOf(' ');
+        const split = space >= 0 ? space + 1 : line.length;
+        lines.push(line.slice(0, split));
+        line = line.slice(split);
+        if (font.widthOfTextAtSize(line + c, fontSize) > maxWidth) {
+          if (line) lines.push(line);
+          line = '';
+          if (font.widthOfTextAtSize(c, fontSize) > maxWidth) throw new Error('Cover does not fit on one page.');
+        }
+      }
+      line += c;
+    }
+    lines.push(line);
+    return lines;
+  };
+  let y = height - 38;
+  const line = (text, fontSize = size, step = leading) => {
+    for (const part of wrap(text, right - left, fontSize)) {
+      texts.push({ text: part, x: left, y, size: fontSize });
+      y -= step;
+    }
+  };
+  line('DANH SÁCH ĐÓNG GÁY', 15, 21);
+  line('Khách: ' + customer, 11, 16);
+  line('Xếp theo thứ tự gửi in; mỗi tệp bắt đầu từ một tờ mới.');
+  y -= 5;
+  const tableRow = (cells, header = false) => {
+    const wrapped = cells.map((cell, i) => (Array.isArray(cell) ? cell : [cell])
+      .flatMap((part) => wrap(part, widths[i] - 2 * padding)));
+    const rowHeight = Math.max(...wrapped.map((lines) => lines.length)) * leading + 2 * padding;
+    let x = left;
+    wrapped.forEach((lines, i) => {
+      boxes.push({ x, y: y - rowHeight, width: widths[i], height: rowHeight, header });
+      lines.forEach((text, n) => {
+        const textWidth = font.widthOfTextAtSize(text, size);
+        texts.push({ text, x: i === 1 ? x + padding : x + (widths[i] - textWidth) / 2,
+          y: y - padding - size - n * leading, size });
+      });
+      x += widths[i];
+    });
+    y -= rowHeight;
+  };
+  tableRow(headers, true);
+  for (const row of rows) tableRow(row.cells);
+  y -= 16;
+  const total = rows.reduce((a, r) => ({
+    real: a.real + r.real, blank: a.blank + r.blank,
+    billable: a.billable + r.billable, sheets: a.sheets + r.sheets,
+  }), { real: 0, blank: 0, billable: 0, sheets: 0 });
+  line(`Tổng: ${total.real} trang PDF + ${total.blank} mặt trắng = ${total.billable} mặt tính tiền; ${total.sheets} tờ giấy.`, 10, 15);
+  line('Trang PDF/bản là số trang gốc; các cột trắng, tính tiền và tờ giấy tính tất cả các bản.');
+  line('Thứ tự tờ không tính tờ danh sách này. Kiểm tra chồng giấy trước khi đóng gáy.');
+  if (y < 30) throw new Error('Cover does not fit on one page.');
+  return { texts, boxes, rows, total, width, height };
 }
 
 export async function makeCover(customer, files) {
-  const lines = coverLines(customer, files);
   const candidates = process.platform === 'win32'
     ? [path.join(process.env.WINDIR || 'C:\\Windows', 'Fonts', 'arial.ttf')]
     : process.platform === 'darwin'
@@ -39,29 +118,13 @@ export async function makeCover(customer, files) {
   const pdf = await PDFDocument.create();
   pdf.registerFontkit(fontkit);
   const font = await pdf.embedFont(bytes, { subset: true });
-  const page = pdf.addPage([595.28, 841.89]);
-  const size = 11, leading = 15, left = 36, width = page.getWidth() - 72;
-  let y = page.getHeight() - 40;
-  const line = (text) => {
-    if (/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(text)
-      || [...text].some((c) => !face.hasGlyphForCodePoint(c.codePointAt(0)))) {
-      throw new Error('Cover contains unsupported characters.');
-    }
-    let part = '';
-    for (const c of text) {
-      if (font.widthOfTextAtSize(part + c, size) > width) {
-        if (!part) throw new Error('Cover contains unsupported characters.');
-        if (y < 40) throw new Error('Cover does not fit on one page.');
-        page.drawText(part, { x: left, y, size, font });
-        y -= leading;
-        part = '';
-      }
-      part += c;
-    }
-    if (y < 40) throw new Error('Cover does not fit on one page.');
-    page.drawText(part, { x: left, y, size, font });
-    y -= leading;
-  };
-  lines.forEach(line);
+  const layout = coverLayout(customer, files, font, face);
+  const page = pdf.addPage([layout.width, layout.height]);
+  for (const box of layout.boxes) {
+    page.drawRectangle({ x: box.x, y: box.y, width: box.width, height: box.height,
+      borderWidth: 0.5, borderColor: rgb(0.35, 0.35, 0.35),
+      ...(box.header ? { color: rgb(0.92, 0.92, 0.92) } : {}) });
+  }
+  for (const text of layout.texts) page.drawText(text.text, { x: text.x, y: text.y, size: text.size, font });
   return pdf.save();
 }
