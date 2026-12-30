@@ -72,8 +72,9 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
 
 ### Page ranges
 
-Every file prints all its pages by default. "Choose pages…" on a file opens a "Pages" box, and
-"Print all pages" clears it. The selection is saved with the file and editable only while it is not
+Every file prints all its pages by default. Ticking "Print only some pages" on a file shows a
+"Pages" box; unticking it goes back to all pages. While ticked, an empty box blocks printing. The
+selection is saved with the file and editable only while it is not
 printing. Use page numbers and ranges separated by commas, within the file's page count, in
 increasing order without repeats or overlaps (`3,1`, `5-3` and `1-3,3` are rejected, as are pages
 past the end). While the box holds an invalid value, that file cannot be printed. Only the selected

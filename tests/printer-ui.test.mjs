@@ -187,36 +187,46 @@ test('a printer picked for one batch covers its files only and leaves the defaul
   assert.equal(calls.at(-1).printer, 'A');
 });
 
-test('the page box stays closed until asked for, keeps entries across redraws, and closes on all pages', () => {
+const tick = (box, on) => { box.checked = on; box.onchange(); };
+
+test('all pages is the default, and ticking "only some pages" shows the box and blocks until filled', () => {
   const sample = {
     admin: true, real: false, defaultPrinter: 'A', printers: [printer('A', true)],
     batches: [batch('batch', { ...file('one'), pages: 11 }, { ...file('two'), pages: 8, page_range: '2-3' })],
   };
-  const { ctx, calls, render, card } = load(sample);
+  const { ctx, calls, render, card, print } = load(sample);
   const find = (key) => allChildren(card()).find((e) => e.dataset.focus === key);
   const poll = () => { ctx.sample = structuredClone(ctx.sample); render(); };
 
   render();
+  assert.equal(find('pages:one').checked, false);
   assert.equal(find('range:one'), undefined);
-  assert.equal(find('range:two').value, '2-3'); // a saved selection is never hidden
+  assert.equal(find('pages:two').checked, true); // a saved selection is never hidden
+  assert.equal(find('range:two').value, '2-3');
 
-  find('pages:one').click();
+  tick(find('pages:one'), true);
   poll();
   assert.equal(find('range:one').value, '');
+  assert.match(card().textContent, /Enter the pages to print \(1 to 11\)/);
+  assert.equal(print().disabled, true);
+  print().click();
+  assert.equal(calls.length, 0);
   find('range:one').value = '12';
   find('range:one').onchange();
   poll();
   assert.equal(find('range:one').value, '12');
   assert.match(card().textContent, /Invalid pages/);
 
-  find('all:one').click();
+  tick(find('pages:one'), false);
   assert.equal(find('range:one'), undefined);
-  assert.doesNotMatch(card().textContent, /Invalid pages/);
-  assert.equal(calls.length, 0);
+  assert.equal(print().disabled, false);
+  assert.equal(calls.length, 0); // nothing was ever saved for this file
 
-  find('all:two').click();
+  tick(find('pages:two'), false);
   assert.equal(calls.at(-1).range, '');
   assert.equal(find('range:two'), undefined);
+  print().click();
+  assert.deepEqual({ ...calls.at(-1).ranges }, { one: '', two: '' });
 });
 
 test('page range drives the estimate, and an invalid one blocks printing', () => {
@@ -232,7 +242,7 @@ test('page range drives the estimate, and an invalid one blocks printing', () =>
 
   render();
   assert.match(card().textContent, /26 pages/);
-  find('pages:one').click();
+  tick(find('pages:one'), true);
   type(' 1, 3 - 4 ');
   assert.equal(calls.at(-1).range, '1,3-4');
   assert.match(card().textContent, /pages 1,3-4 chosen \(original PDF: 11 pages\): \(3 PDF pages \+ 1 blank page\) × 2 copies = 8 pages/);
@@ -247,11 +257,11 @@ test('page range drives the estimate, and an invalid one blocks printing', () =>
   print().click();
   assert.equal(calls.length, sent);
 
-  type('');
-  assert.equal(calls.at(-1).range, '');
-  assert.equal(print().disabled, false);
+  type(''); // emptying the box is not a request for all pages
+  assert.equal(calls.length, sent);
+  assert.equal(print().disabled, true);
   print().click();
-  assert.deepEqual({ ...calls.at(-1).ranges }, { one: '', two: '' });
+  assert.equal(calls.length, sent);
 });
 
 // types into a page box the way a browser does: redraws wait, and `change` comes only on leaving it
@@ -266,7 +276,7 @@ function correcting(fetch) {
   const input = () => elements().find((e) => e.dataset.focus === 'range:one');
   const single = () => elements().find((e) => e.tagName === 'button' && e.textContent === '🖨 Just this');
   const type = (value) => { const box = input(); box.value = value; box.oninput(); };
-  elements().find((e) => e.dataset.focus === 'pages:one').click();
+  tick(elements().find((e) => e.dataset.focus === 'pages:one'), true);
   input().value = '12';
   input().onchange(); // an invalid entry, already shown as such
   runInContext('pressed=true', ui.ctx);
@@ -315,7 +325,20 @@ for (const fails of [false, true]) {
     finishSave();
     await runInContext('chain', ui.ctx);
     assert.deepEqual(sent, fails ? ['set'] : ['set', 'printAll']);
-    if (fails) assert.match(ui.document.getElementById('errors').textContent, /Synthetic save failure/);
+    if (!fails) return;
+    assert.match(ui.document.getElementById('errors').textContent, /Synthetic save failure/);
+
+    // the server still has no selection: the typed pages stay, and must not fall back to all
+    runInContext('pressed=false; render()', ui.ctx);
+    assert.equal(ui.input().value, '2-3');
+    assert.match(ui.card().textContent, /pages were not saved/);
+    assert.equal(ui.print().disabled, true);
+    ui.type('2-'); // edited, then typed back: the browser sends no `change`
+    ui.type('2-3');
+    assert.equal(ui.print().disabled, true);
+    ui.button('Save again').click();
+    await new Promise(setImmediate);
+    assert.deepEqual(sent, ['set', 'set']);
   });
 }
 

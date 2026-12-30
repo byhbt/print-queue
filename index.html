@@ -98,8 +98,10 @@ const T = {
     fSending: 'Đang gửi tới máy in', fSent: (p) => 'Đã gửi tới ' + p,
     copies: 'Số bản', portrait: 'Dọc', landscape: 'Ngang', one: '1 mặt', two: '2 mặt',
     duplexHint: '2 mặt, lật trang sang trái',
-    pageRange: 'Trang in', choosePages: 'Chọn trang in…', printAllPages: 'In tất cả trang', allPages: 'Tất cả', rangeExample: 'vd: 2-3 hoặc 1,3-5', selected: (r, n) => 'chọn trang ' + r + ' (PDF gốc ' + n + ' trang)',
-    ePageRange: (n) => '⚠ Trang in không hợp lệ, chưa thể in. Nhập số từ 1 đến ' + n + ', tăng dần và không lặp, vd: 2-3 hoặc 1,3-5. Để trống để in tất cả.',
+    pageRange: 'Trang in', somePages: 'Chỉ in một số trang', rangeExample: 'vd: 2-3 hoặc 1,3-5', selected: (r, n) => 'chọn trang ' + r + ' (PDF gốc ' + n + ' trang)',
+    ePageRange: (n) => '⚠ Trang in không hợp lệ, chưa thể in. Nhập số từ 1 đến ' + n + ', tăng dần và không lặp, vd: 2-3 hoặc 1,3-5. Muốn in tất cả thì bỏ chọn “Chỉ in một số trang”.',
+    needPages: (n) => '⚠ Nhập trang cần in (từ 1 đến ' + n + '), hoặc bỏ chọn “Chỉ in một số trang” để in tất cả.',
+    rangeUnsaved: '⚠ Chưa lưu được trang in, chưa thể in.', saveAgain: 'Lưu lại',
     eRange: 'Trang in không hợp lệ. Kiểm tra lại số trang của từng tệp.', eRangeChanged: 'Trang in đã thay đổi. Kiểm tra lại rồi bấm IN.',
     cover: 'In tờ danh sách đóng gáy trước',
     coverActive: 'Đang in danh sách và tệp; nếu dừng hoặc lỗi, bỏ danh sách và chọn in lại.',
@@ -143,8 +145,10 @@ const T = {
     fSending: 'Sending to the printer', fSent: (p) => 'Sent to ' + p,
     copies: 'Copies', portrait: 'Portrait', landscape: 'Landscape', one: '1-sided', two: '2-sided',
     duplexHint: '2-sided, open to left',
-    pageRange: 'Pages', choosePages: 'Choose pages…', printAllPages: 'Print all pages', allPages: 'All', rangeExample: 'e.g. 2-3 or 1,3-5', selected: (r, n) => 'pages ' + r + ' chosen (original PDF: ' + n + ' pages)',
-    ePageRange: (n) => '⚠ Invalid pages, cannot print yet. Use numbers from 1 to ' + n + ', increasing without repeats, e.g. 2-3 or 1,3-5. Leave blank to print all.',
+    pageRange: 'Pages', somePages: 'Print only some pages', rangeExample: 'e.g. 2-3 or 1,3-5', selected: (r, n) => 'pages ' + r + ' chosen (original PDF: ' + n + ' pages)',
+    ePageRange: (n) => '⚠ Invalid pages, cannot print yet. Use numbers from 1 to ' + n + ', increasing without repeats, e.g. 2-3 or 1,3-5. To print all, untick “Print only some pages”.',
+    needPages: (n) => '⚠ Enter the pages to print (1 to ' + n + '), or untick “Print only some pages” to print all.',
+    rangeUnsaved: '⚠ The pages were not saved, cannot print yet.', saveAgain: 'Save again',
     eRange: 'Invalid page range. Check the pages of each file.', eRangeChanged: 'The page selection changed. Check it and press PRINT again.',
     cover: 'Print stapling list first',
     coverActive: 'Printing the list and files; if stopped or failed, discard the list and select it again.',
@@ -183,8 +187,8 @@ let flash, scroll, wasDone;
 const opened = new Set(); // "more" menus that stay open across redraws
 const uploading = new Map();
 const coverChoice = new Map(); // only what the operator ticked or unticked
-const badRanges = new Map(); // file id -> typed page range that is not valid; blocks printing that file
-const choosing = new Set(); // files whose page box is open
+// file id -> page box text that is blank, invalid or not saved; blocks printing that file
+const badRanges = new Map();
 let focusable = new Map(); // redraws replace the buttons, so keyboard focus is restored by key
 $('price').value = load('price') || 300;
 
@@ -233,7 +237,7 @@ async function post(url, data) {
 // one action at a time, so "set copies" always reaches the server before "print"
 let chain = Promise.resolve(), pending = 0;
 const unsaved = new Set(); // files whose change did not reach the server; a print queued behind it is dropped
-function act(data) {
+function act(data, failed) {
   pending++;
   shown = '';
   clearErrors();
@@ -242,6 +246,7 @@ function act(data) {
       if (!Object.keys(data.ranges ?? {}).some((id) => unsaved.has(id))) await post('/action', JSON.stringify(data));
     } catch (e) {
       if (data.action === 'set') unsaved.add(data.id);
+      failed?.();
       fail(e.message);
     }
     if (!--pending) {
@@ -538,9 +543,9 @@ function fileRow(f, b, box, { admin, stuck, printer, print, gate, regate }) {
   if (!editable) {
     el('span', t('copies') + ': ' + f.copies + ' · ' + t(f.orient) + ' · ' + t(f.duplex ? 'two' : 'one'), row);
   } else {
-    const set = (change) => {
+    const set = (change, failed) => {
       Object.assign(f, change);
-      act({ action: 'set', id: f.id, orient: f.orient, duplex: f.duplex, copies: f.copies, range: f.page_range ?? '' });
+      act({ action: 'set', id: f.id, orient: f.orient, duplex: f.duplex, copies: f.copies, range: f.page_range ?? '' }, failed);
       render();
     };
     const setCopies = (n) => set({ copies: Math.min(Math.max(Math.trunc(n) || 1, 1), 999) });
@@ -556,15 +561,22 @@ function fileRow(f, b, box, { admin, stuck, printer, print, gate, regate }) {
     sides.title = t('duplexHint');
     for (const d of [0, 1]) button(t(d ? 'two' : 'one'), sides, () => set({ duplex: d }), f.duplex === d ? 'on' : '');
     // most files print every page, so the box only shows once asked for
-    if (f.page_range || badRanges.has(f.id)) choosing.add(f.id);
-    if (choosing.has(f.id)) pageField(f, row, set, regate);
-    else {
-      focusKey(button(t('choosePages'), row, () => {
-        choosing.add(f.id);
+    const custom = Boolean(f.page_range) || badRanges.has(f.id);
+    const choice = el('label', '', row, 'coverChoice');
+    const check = focusKey(Object.assign(el('input', '', choice), { type: 'checkbox', checked: custom }), 'pages:' + f.id);
+    el('span', t('somePages'), choice);
+    check.onchange = () => {
+      if (check.checked) {
+        badRanges.set(f.id, '');
         focusNext = 'range:' + f.id;
-        render();
-      }), 'pages:' + f.id);
-    }
+        return render();
+      }
+      badRanges.delete(f.id);
+      focusNext = 'pages:' + f.id;
+      if (f.page_range) set({ page_range: '' });
+      else render();
+    };
+    if (custom) pageField(f, row, set, regate);
   }
   if (!admin || done) return;
   // the big button covers a single new file
@@ -580,37 +592,40 @@ function pageField(f, row, set, regate) {
   const field = el('label', t('pageRange'), row, 'pageRange');
   // redraws wait while typing here, like in the copies box
   const range = focusKey(Object.assign(el('input', '', field, 'range'), {
-    type: 'text', maxLength: 200, value: badRanges.get(f.id) ?? f.page_range ?? '', placeholder: t('allPages'),
+    type: 'text', maxLength: 200, value: badRanges.get(f.id) ?? f.page_range ?? '',
   }), 'range:' + f.id);
-  range.setAttribute('aria-invalid', String(badRanges.has(f.id)));
+  const draft = badRanges.get(f.id);
+  const wrong = Boolean(draft) && !parsePages(draft, f.pages);
+  range.setAttribute('aria-invalid', String(wrong));
   el('small', t('rangeExample'), field);
-  const wasBad = badRanges.has(f.id);
-  // a corrected entry unblocks PRINT at once, so one click both saves (on blur) and prints
+  const shownText = range.value;
+  // a blank box is not "all pages" here: unticking the checkbox is the only way to ask for that
+  const valid = () => parsePages(range.value, f.pages)?.range;
+  const save = () => {
+    const selection = valid();
+    if (!selection) {
+      badRanges.set(f.id, range.value);
+      return render();
+    }
+    badRanges.delete(f.id);
+    // a save that fails keeps the text and the block, instead of falling back to the old pages
+    set({ page_range: selection }, () => badRanges.set(f.id, selection));
+  };
+  // a corrected entry unblocks PRINT at once, so one click both saves (on blur) and prints.
+  // Typing back the text already shown sends no `change`, so that stays blocked.
   range.oninput = () => {
-    if (parsePages(range.value, f.pages)) badRanges.delete(f.id);
-    else if (wasBad) badRanges.set(f.id, range.value);
+    if (range.value !== shownText && valid()) badRanges.delete(f.id);
+    else if (draft !== undefined) badRanges.set(f.id, range.value);
     regate();
   };
-  range.onchange = () => {
-    const selection = parsePages(range.value, f.pages);
-    if (selection) {
-      badRanges.delete(f.id);
-      set({ page_range: selection.range });
-    } else {
-      badRanges.set(f.id, range.value);
-      render();
-    }
-  };
+  range.onchange = save;
   range.onkeydown = (e) => { if (e.key === 'Enter') range.blur(); };
   range.onblur = () => setTimeout(() => { if (stale) render(); });
-  focusKey(button(t('printAllPages'), row, () => {
-    choosing.delete(f.id);
-    badRanges.delete(f.id);
-    focusNext = 'pages:' + f.id;
-    if (f.page_range) set({ page_range: '' });
-    else render();
-  }), 'all:' + f.id);
-  if (badRanges.has(f.id)) el('p', t('ePageRange', f.pages), row, 'warn').setAttribute('role', 'alert');
+  if (draft === undefined) return;
+  const unsavedOnly = Boolean(draft) && !wrong;
+  const warn = el('p', unsavedOnly ? t('rangeUnsaved') + ' ' : t(wrong ? 'ePageRange' : 'needPages', f.pages), row, 'warn');
+  warn.setAttribute('role', 'alert');
+  if (unsavedOnly) button(t('saveAgain'), warn, save);
 }
 
 // tell the owner where a customer went when their card leaves the queue
