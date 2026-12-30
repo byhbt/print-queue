@@ -146,12 +146,10 @@ npm install pdf-to-printer
 
 ## Upgrading without losing shop data
 
-Stop the server before upgrading and back up both `queue.db` and the `uploads/` directory. Extract
-the release files over the existing application without deleting or replacing either runtime-data
-path. For a fresh application directory, copy the existing database and uploads directory from the
-old installation before the first start. The release does not include shop data; if no database is
-present, startup creates a new empty database and initializes or migrates its schema. Keep the
-backup until the queue and uploaded files are confirmed in the upgraded app.
+Stop the server, then extract the release files over the existing application without deleting or
+replacing `queue.db` or the `uploads/` directory. For a fresh application directory, copy both from
+the old installation before the first start if you want to keep the queue. The release does not
+include shop data; if no database is present, startup creates a new empty one.
 
 ## Running
 

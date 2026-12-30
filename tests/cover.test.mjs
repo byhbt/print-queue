@@ -122,7 +122,7 @@ test('server creates the full schema in a clean runtime directory', { timeout: 3
   assert.deepEqual(columns('batches'), ['id', 'customer', 'pos']);
   assert.deepEqual(columns('covers'), ['batch', 'printer', 'id', 'status']);
   assert.deepEqual(columns('files'), [
-    'id', 'batch', 'name', 'pages', 'orient', 'duplex', 'status', 'printer', 'error', 'copies', 'sent_at',
+    'id', 'batch', 'name', 'pages', 'orient', 'duplex', 'status', 'printer', 'error', 'copies', 'sent_at', 'page_range',
   ]);
   assert.deepEqual(columns('settings'), ['key', 'value']);
   db.close();
