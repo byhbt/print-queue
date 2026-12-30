@@ -189,6 +189,34 @@ test('a printer picked for one batch covers its files only and leaves the defaul
 
 const tick = (box, on) => { box.checked = on; box.onchange(); };
 
+test('sheet prices drive the bilingual estimate without affecting the guide', () => {
+  const ui = load({
+    admin: true, real: false, defaultPrinter: 'A', printers: [printer('A', true)],
+    batches: [batch('batch', { ...file('one'), pages: 11, copies: 2 }, { ...file('two'), pages: 3, copies: 2, duplex: 0 })],
+  });
+  ui.render();
+  assert.match(ui.card().textContent, /18 sheets · 5,400 VND/);
+  assert.match(ui.document.getElementById('priceLabel').textContent, /Price per sheet/);
+  tick(ui.cover(), true);
+  ui.print().click();
+  assert.equal(ui.calls.at(-1).cover, true);
+  assert(!('price' in ui.calls.at(-1)));
+  ui.document.getElementById('price').value = '250';
+  runInContext("lang='vi'", ui.ctx);
+  ui.render();
+  assert.match(ui.card().textContent, /18 tờ giấy · 4\.500 đ/);
+  runInContext("lang='en'", ui.ctx);
+  ui.render();
+  ui.print().click();
+  assert(!('price' in ui.calls.at(-1)));
+  const before = ui.calls.length;
+  ui.document.getElementById('price').value = '';
+  ui.render();
+  assert.match(ui.card().textContent, /Price per sheet must be a whole number/);
+  ui.print().click();
+  assert.equal(ui.calls.length, before + 1);
+});
+
 test('all pages is the default, and ticking "only some pages" shows the box and blocks until filled', () => {
   const sample = {
     admin: true, real: false, defaultPrinter: 'A', printers: [printer('A', true)],
@@ -246,7 +274,7 @@ test('page range drives the estimate, and an invalid one blocks printing', () =>
   type(' 1, 3 - 4 ');
   assert.equal(calls.at(-1).range, '1,3-4');
   assert.match(card().textContent, /pages 1,3-4 chosen \(original PDF: 11 pages\): \(3 PDF pages \+ 1 blank page\) × 2 copies = 8 pages/);
-  assert.match(card().textContent, /10 pages · 3,000 VND/);
+  assert.match(card().textContent, /10 pages · 5 sheets · 1,500 VND/);
 
   type('3,1');
   const sent = calls.length;

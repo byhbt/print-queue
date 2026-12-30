@@ -71,7 +71,8 @@ details summary{display:inline-flex;align-items:center;min-height:48px;padding:0
     </div>
   </div>
   <details id="settings"><summary id="settingsTitle"></summary>
-    <label><span id="priceLabel"></span> <input id="price" type="number" min="0" value="300"> <span id="currency"></span></label>
+    <label><span id="priceLabel"></span> <input id="price" type="number" min="0" max="1000000000" step="1" value="300"> <span id="currency"></span></label>
+    <p id="priceHint"></p>
     <button id="add"></button>
     <div id="printerSettings"></div>
   </details>
@@ -85,7 +86,7 @@ const T = {
     newCustomer: '➕ Khách mới', customers: '📋 Danh sách khách', customer: 'Tên khách (không bắt buộc)', guest: 'Khách', queue: 'Cần làm', finished: 'Đã xong',
     emptyQueue: 'Không có khách nào đang chờ.', emptyDone: 'Chưa có đơn nào xong.',
     new: '● Chưa in', waiting: '⏳ Đang chờ', sending: '🖨 Đang in', done: '✓ Đã gửi in', problem: '⚠ Có lỗi',
-    files: (n) => n + ' tệp', pages: (n) => n + ' trang', pdfPages: (n) => n + ' trang PDF', blanks: (n) => n + ' trang trắng',
+    files: (n) => n + ' tệp', pages: (n) => n + ' trang', sheets: (n) => n + ' tờ giấy', pdfPages: (n) => n + ' trang PDF', blanks: (n) => n + ' trang trắng',
     times: (n) => ' × ' + n + ' bản',
     chooseFirst: 'Bấm ▾ cạnh nút IN để chọn máy in.', noTarget: 'Chưa có máy in', choosePrinter: (c) => 'Chọn máy in cho ' + c,
     noDefault: 'Chưa đặt máy in mặc định.', defaultGone: (p) => 'Máy mặc định “' + p + '” đang không dùng được hoặc đã ẩn. Hãy chọn máy khác.',
@@ -116,7 +117,9 @@ const T = {
     addFiles: '+ Thêm tệp', more_: '⋯ Khác', remove: '✕ Xóa', removeBatch: '✕ Xóa khách này', again: '↺ Đưa lại để in thêm',
     askFile: (n) => 'Xóa tệp "' + n + '"?', askBatch: (c, n) => 'Xóa "' + c + '" và ' + n + ' tệp?',
     sentNotice: (c) => '✓ Đã gửi tới máy in: ' + c,
-    settings: '⚙ Cài đặt', price: 'Giá 1 trang', currency: 'đ', add: 'Thêm khách chưa có tệp',
+    settings: '⚙ Cài đặt', price: 'Giá 1 tờ giấy', currency: 'đ', add: 'Thêm khách chưa có tệp',
+    priceHint: 'Giá được tính theo tờ giấy, kể cả in 2 mặt. Kiểm tra giá đã lưu sau khi cập nhật.',
+    ePrice: 'Giá mỗi tờ phải là số nguyên từ 0 đến 1.000.000.000.',
     close: 'Đóng', ePrinter: 'Máy in này đang không dùng được. Hãy chọn máy khác.', eLarge: 'Tệp quá lớn (tối đa 100 MB).',
     ePdf: (n) => 'Không đọc được "' + n + '". Đây không phải tệp PDF hợp lệ.', eBatch: 'Không tìm thấy khách này.',
     eAdmin: 'Chỉ máy chính mới làm được việc này.', eNet: 'Không kết nối được với máy chính (PC 1).',
@@ -131,7 +134,7 @@ const T = {
     newCustomer: '➕ New customer', customers: '📋 Customer list', customer: 'Customer name (optional)', guest: 'Customer', queue: 'To do', finished: 'Done',
     emptyQueue: 'No customers waiting.', emptyDone: 'Nothing finished yet.',
     new: '● Not printed', waiting: '⏳ Waiting', sending: '🖨 Printing', done: '✓ Sent to printer', problem: '⚠ Problem',
-    files: (n) => n + (n === 1 ? ' file' : ' files'), pages: (n) => n + (n === 1 ? ' page' : ' pages'),
+    files: (n) => n + (n === 1 ? ' file' : ' files'), pages: (n) => n + (n === 1 ? ' page' : ' pages'), sheets: (n) => n + (n === 1 ? ' sheet' : ' sheets'),
     pdfPages: (n) => n + (n === 1 ? ' PDF page' : ' PDF pages'), blanks: (n) => n + (n === 1 ? ' blank page' : ' blank pages'),
     times: (n) => ' × ' + n + ' copies',
     chooseFirst: 'Press ▾ next to PRINT to choose a printer.', noTarget: 'No printer', choosePrinter: (c) => 'Choose a printer for ' + c,
@@ -163,7 +166,9 @@ const T = {
     addFiles: '+ Add files', more_: '⋯ More', remove: '✕ Delete', removeBatch: '✕ Delete this customer', again: '↺ Back to queue to print more',
     askFile: (n) => 'Delete the file "' + n + '"?', askBatch: (c, n) => 'Delete "' + c + '" and ' + n + ' file(s)?',
     sentNotice: (c) => '✓ Sent to printer: ' + c,
-    settings: '⚙ Settings', price: 'Price per page', currency: 'VND', add: 'Add customer without files',
+    settings: '⚙ Settings', price: 'Price per sheet', currency: 'VND', add: 'Add customer without files',
+    priceHint: 'The price is per physical sheet, including two-sided prints. Check the saved price after upgrading.',
+    ePrice: 'Price per sheet must be a whole number from 0 to 1,000,000,000.',
     close: 'Close', ePrinter: 'That printer is not available. Pick another one.', eLarge: 'File is too large (max 100 MB).',
     ePdf: (n) => 'Cannot read "' + n + '". It is not a valid PDF.', eBatch: 'Customer not found.',
     eAdmin: 'Only PC 1 can do this.', eNet: 'Cannot reach PC 1.',
@@ -193,6 +198,10 @@ let focusable = new Map(); // redraws replace the buttons, so keyboard focus is 
 $('price').value = load('price') || 300;
 
 const t = (key, ...a) => (typeof T[lang][key] === 'function' ? T[lang][key](...a) : T[lang][key]);
+const sheetPrice = () => {
+  const value = $('price').value === '' ? NaN : Number($('price').value);
+  return Number.isSafeInteger(value) && value >= 0 && value <= 1000000000 ? value : null;
+};
 const guestName = (b) => (/^#\d+$/.test(b.customer) ? t('guest') + ' ' + b.customer.slice(1) : b.customer === 'Customer' ? t('guest') : b.customer);
 const printerStatus = (s) => T[lang].status[Object.keys(T[lang].status).find((k) => s.toLowerCase().includes(k))] ?? s;
 
@@ -303,14 +312,15 @@ function parsePages(text, pages) {
 }
 const printedPages = (f) => parsePages(f.page_range, f.pages)?.count ?? f.pages;
 
-// the shop charges both sides of a sheet, so an odd 2-sided copy gets one blank page added
+// an odd 2-sided copy has one blank back; prices are based on physical sheets
 function count(files) {
-  let real = 0, blank = 0;
+  let real = 0, blank = 0, sheets = 0;
   for (const f of files) {
     real += printedPages(f) * f.copies;
     if (f.duplex && printedPages(f) % 2) blank += f.copies;
+    sheets += (f.duplex ? Math.ceil(printedPages(f) / 2) : printedPages(f)) * f.copies;
   }
-  return { real, blank, total: real + blank };
+  return { real, blank, total: real + blank, sheets };
 }
 const filePages = (f) => {
   const pages = printedPages(f);
@@ -381,6 +391,7 @@ function render() {
   $('customerLabel').textContent = t('customer');
   $('settingsTitle').textContent = t('settings');
   $('priceLabel').textContent = t('price');
+  $('priceHint').textContent = t('priceHint');
   $('currency').textContent = t('currency');
   $('add').textContent = t('add');
   showErrors();
@@ -438,13 +449,16 @@ function card(b, { admin, usable, defaultPrinter, first }) {
   const busy = uploading.has(b.id);
   if (admin && !done) box.dataset.batch = b.id;
 
-  const { real, blank, total } = count(b.files);
+  const { real, blank, total, sheets } = count(b.files);
   const head = el('div', '', box, 'row');
   el('span', t(kind), head, 'badge');
   el('h2', guestName(b), head);
+  const price = sheetPrice();
+  const amount = price !== null && Number.isSafeInteger(sheets * price)
+    ? (sheets * price).toLocaleString(lang === 'vi' ? 'vi-VN' : 'en-US') + ' ' + t('currency') : t('ePrice');
   el('span', t('files', b.files.length) + ' · '
     + (blank ? t('pdfPages', real) + ' + ' + t('blanks', blank) + ' = ' : '') + t('pages', total) + ' · '
-    + (total * $('price').value).toLocaleString(lang === 'vi' ? 'vi-VN' : 'en-US') + ' ' + t('currency'), head, 'total right');
+    + t('sheets', sheets) + ' · ' + amount, head, 'total right');
 
   for (const f of b.files) fileRow(f, b, box, { admin, stuck: stuck(f), printer, print, gate, regate });
   if (b.cover) el('p', t('coverActive'), box, 'warn');
