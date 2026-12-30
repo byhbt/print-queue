@@ -2,16 +2,21 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import fontkit from '@pdf-lib/fontkit';
 import { PDFDocument, rgb } from 'pdf-lib';
+import { parsePages } from './print-options.mjs';
 
 export function coverRows(files) {
   if (files.some((f) => !Number.isSafeInteger(f.pages) || f.pages < 1)) throw new Error('Cover cannot list an empty PDF.');
   let next = 1;
   return files.map((f, i) => {
-    const real = f.pages * f.copies;
-    const blank = f.duplex && f.pages % 2 ? f.copies : 0;
-    const sheets = (f.duplex ? Math.ceil(f.pages / 2) : f.pages) * f.copies;
+    const selection = parsePages(f.page_range, f.pages);
+    if (!selection) throw new Error('Invalid page range.');
+    const { range, count: pages } = selection;
+    const real = pages * f.copies;
+    const blank = f.duplex && pages % 2 ? f.copies : 0;
+    const sheets = (f.duplex ? Math.ceil(pages / 2) : pages) * f.copies;
     const row = {
-      cells: [String(i + 1), f.name, String(f.pages), String(f.copies),
+      // the space after each comma lets a long list wrap between numbers, not inside one
+      cells: [String(i + 1), range ? [f.name, 'Chỉ in trang: ' + range.replaceAll(',', ', ')] : f.name, String(pages), String(f.copies),
         f.orient === 'landscape' ? 'Ngang' : 'Dọc', f.duplex ? '2 mặt' : '1 mặt',
         String(blank), String(real + blank), String(sheets), `${next}–${next + sheets - 1}`],
       real, blank, billable: real + blank, sheets,
@@ -22,7 +27,7 @@ export function coverRows(files) {
 }
 
 // Layout is measured at a fixed readable size; no text is omitted or shrunk to make it fit.
-export function coverLayout(customer, files, font, face) {
+export function coverLayout(customer, files, font, face, now = new Date()) {
   const rows = coverRows(files);
   const width = 595.28, height = 841.89, left = 30, right = width - 30;
   const size = 9.5, leading = 12.5, padding = 4;
@@ -69,6 +74,11 @@ export function coverLayout(customer, files, font, face) {
       y -= step;
     }
   };
+  // local time of the print server, taken when the job is submitted (not when paper comes out);
+  // it shares the title line so it costs no table space
+  const two = (n) => String(n).padStart(2, '0');
+  const sent = `Ngày giờ gửi in: ${two(now.getDate())}/${two(now.getMonth() + 1)}/${now.getFullYear()} ${two(now.getHours())}:${two(now.getMinutes())}`;
+  texts.push({ text: normalize(sent), x: right - font.widthOfTextAtSize(sent, size), y, size });
   line('DANH SÁCH ĐÓNG GÁY', 15, 21);
   line('Khách: ' + customer, 11, 16);
   line('Xếp theo thứ tự gửi in; mỗi tệp bắt đầu từ một tờ mới.');
@@ -97,13 +107,13 @@ export function coverLayout(customer, files, font, face) {
     billable: a.billable + r.billable, sheets: a.sheets + r.sheets,
   }), { real: 0, blank: 0, billable: 0, sheets: 0 });
   line(`Tổng: ${total.real} trang PDF + ${total.blank} mặt trắng = ${total.billable} mặt tính tiền; ${total.sheets} tờ giấy.`, 10, 15);
-  line('Trang PDF/bản là số trang gốc; các cột trắng, tính tiền và tờ giấy tính tất cả các bản.');
+  line('Trang PDF/bản là số trang được in; các cột trắng, tính tiền và tờ giấy tính tất cả các bản.');
   line('Thứ tự tờ không tính tờ danh sách này. Kiểm tra chồng giấy trước khi đóng gáy.');
   if (y < 30) throw new Error('Cover does not fit on one page.');
   return { texts, boxes, rows, total, width, height };
 }
 
-export async function makeCover(customer, files) {
+export async function makeCover(customer, files, now) {
   const candidates = process.platform === 'win32'
     ? [path.join(process.env.WINDIR || 'C:\\Windows', 'Fonts', 'arial.ttf')]
     : process.platform === 'darwin'
@@ -118,7 +128,7 @@ export async function makeCover(customer, files) {
   const pdf = await PDFDocument.create();
   pdf.registerFontkit(fontkit);
   const font = await pdf.embedFont(bytes, { subset: true });
-  const layout = coverLayout(customer, files, font, face);
+  const layout = coverLayout(customer, files, font, face, now);
   const page = pdf.addPage([layout.width, layout.height]);
   for (const box of layout.boxes) {
     page.drawRectangle({ x: box.x, y: box.y, width: box.width, height: box.height,

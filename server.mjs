@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { PDFDocument } from 'pdf-lib';
 import { makeCover } from './cover.mjs';
-import { printOptions } from './print-options.mjs';
+import { parsePages, printOptions } from './print-options.mjs';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const files = path.join(root, 'uploads');
 mkdirSync(files, { recursive: true });
@@ -25,6 +25,7 @@ const all = (sql, ...a) => db.prepare(sql).all(...a);
 const columns = all('PRAGMA table_info(files)').map((c) => c.name);
 if (!columns.includes('copies')) db.exec('ALTER TABLE files ADD COLUMN copies INT DEFAULT 1');
 if (!columns.includes('sent_at')) db.exec('ALTER TABLE files ADD COLUMN sent_at INT');
+if (!columns.includes('page_range')) db.exec('ALTER TABLE files ADD COLUMN page_range TEXT');
 db.exec('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT)');
 const getSetting = (key) => all('SELECT value FROM settings WHERE key=?', key)[0]?.value;
 const setSetting = (key, value) => run('INSERT OR REPLACE INTO settings VALUES(?,?)', key, value);
@@ -177,7 +178,15 @@ function removeFile(id) {
   run('DELETE FROM files WHERE id=?', id);
 }
 
-async function act({ action, id, printer, orient, duplex, copies, hidden, cover }) {
+// `seen` holds the ranges the page showed, so a selection that failed to save never prints
+function checkPages(rows, seen) {
+  for (const f of rows) {
+    if (!parsePages(f.page_range, f.pages)) throw new Error('Invalid page range.');
+    if (seen && (seen[f.id] ?? '') !== (f.page_range ?? '')) throw new Error('Page selection changed.');
+  }
+}
+
+async function act({ action, id, printer, orient, duplex, copies, range, ranges, hidden, cover }) {
   if (['print', 'printAll', 'defaultPrinter'].includes(action) && !usable(printer)) {
     throw new Error('That printer is not available.');
   }
@@ -186,6 +195,8 @@ async function act({ action, id, printer, orient, duplex, copies, hidden, cover 
   const batch = file?.batch ?? (['printAll', 'stop', 'again', 'removeBatch'].includes(action) ? id : null);
   if (batch && (preparing.has(batch) || coverFor(batch)) && action !== 'stop') throw new Error('Batch cover is already in progress.');
   if (action === 'stop' && preparing.has(batch)) throw new Error('Batch cover is already in progress.');
+  if (action === 'print') checkPages(all("SELECT * FROM files WHERE id=? AND status IN ('new','sent')", id), ranges);
+  if (action === 'printAll') checkPages(all("SELECT * FROM files WHERE batch=? AND status='new'", id), ranges);
   if (action === 'print') run("UPDATE files SET status='waiting', printer=?, error=NULL WHERE id=? AND status IN ('new','sent')", printer, id);
   else if (action === 'printAll') {
     if (cover) {
@@ -218,7 +229,14 @@ async function act({ action, id, printer, orient, duplex, copies, hidden, cover 
     if (coverFor(id)?.status !== 'sending') releaseCover(id);
   }
   else if (action === 'again') run("UPDATE files SET status='new' WHERE batch=? AND status='sent'", id);
-  else if (action === 'set') run("UPDATE files SET orient=?, duplex=?, copies=? WHERE id=? AND status='new'", orient === 'landscape' ? 'landscape' : 'portrait', duplex ? 1 : 0, Math.min(Math.max(Math.trunc(copies) || 1, 1), 999), id);
+  else if (action === 'set') {
+    const [f] = all("SELECT * FROM files WHERE id=? AND status='new'", id);
+    if (!f) return;
+    // a request without `range` keeps the saved selection
+    const selection = parsePages(range ?? f.page_range, f.pages);
+    if (!selection) throw new Error('Invalid page range.');
+    run('UPDATE files SET orient=?, duplex=?, copies=?, page_range=? WHERE id=?', orient === 'landscape' ? 'landscape' : 'portrait', duplex ? 1 : 0, Math.min(Math.max(Math.trunc(copies) || 1, 1), 999), selection.range || null, id);
+  }
   else if (action === 'urgent') run('UPDATE batches SET pos=? WHERE id=?', edge('min') - 1, id);
   else if (action === 'later') run('UPDATE batches SET pos=? WHERE id=?', edge('max') + 1, id);
   else if (action === 'defaultPrinter') setSetting('defaultPrinter', printer);

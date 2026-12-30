@@ -43,14 +43,13 @@ tests/cover.test.mjs Isolated synthetic cover and print-queue tests.
 start.bat          Windows launcher, simulated printing; installs PDF dependencies if missing.
 start-real.bat      Windows launcher, real printing; installs PDF and printer dependencies, sets
                     REAL_PRINT=1.
-uploads/            Runtime data: uploaded PDFs as <uuid>.pdf. Currently committed to git.
-queue.db            Runtime data: SQLite database file. Currently committed to git.
+uploads/            Runtime data: uploaded PDFs as <uuid>.pdf. Ignored by git.
+queue.db            Runtime data: SQLite database file, created at startup. Ignored by git.
 ```
 
-All of the above (`server.mjs`, `index.html`, the `.bat` scripts, `queue.db`, and `uploads/*.pdf`)
-are tracked in git, including `queue.db` and the sample PDFs under `uploads/` — don't assume
-they're generated/gitignored artifacts; check `git ls-files` before changing how they're
-tracked.
+`server.mjs`, `index.html` and the `.bat` scripts are tracked in git. `queue.db` (and its sidecar
+files) and `uploads/` are local shop data: never add them to git or a release. They are still
+present in older history.
 
 ## How to run / verify changes
 
@@ -72,10 +71,9 @@ The automated tests use an isolated temporary database and synthetic PDFs. For m
 - Use simulated printing, not `REAL_PRINT=1`, for workflow checks. Exercise a synthetic
   multi-file customer batch, set per-file copies/orientation/duplex, press the batch PRINT
   action once, and watch `/state` reflect `new → waiting → sending → sent`.
-- Treat `queue.db` and `uploads/*.pdf` as potentially sensitive customer records even though
-  they are currently tracked in git. Do not read out, copy, attach, publish, or include their
-  contents, customer names, or identifying metadata in documentation, examples, logs, tests,
-  commits, or releases. Do not change their tracking as part of documentation work.
+- Treat `queue.db` and `uploads/*.pdf` as potentially sensitive customer records. Do not read
+  out, copy, attach, publish, or include their contents, customer names, or identifying metadata
+  in documentation, examples, logs, tests, commits, or releases.
 - If you change printer logic, remember it's effectively untestable off Windows except through
   the two hardcoded demo printers (`Demo printer A`/`Demo printer B`) used on non-Windows
   platforms — real polling only runs when `process.platform === 'win32'`.

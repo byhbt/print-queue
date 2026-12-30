@@ -30,6 +30,32 @@ test('Vietnamese table accounts for each file and copy', async () => {
   assert.equal(cover.getPageCount(), 1);
 });
 
+test('the stapling list counts and names only the selected pages', () => {
+  const f = { name: 'Chọn.pdf', pages: 11, copies: 2, duplex: 1, orient: 'portrait' };
+  const [odd, even, one] = coverRows([
+    { ...f, page_range: '1,3-4' }, { ...f, page_range: '2-3' }, { ...f, page_range: '1,3-4', duplex: 0 },
+  ]);
+  assert.deepEqual([odd.real, odd.blank, odd.billable, odd.sheets, odd.cells[2], odd.cells[9]], [6, 2, 8, 4, '3', '1–4']);
+  assert.deepEqual([even.real, even.blank, even.billable, even.sheets, even.cells[9]], [4, 0, 4, 2, '5–6']);
+  assert.deepEqual([one.real, one.blank, one.sheets], [6, 0, 6]);
+  assert.deepEqual(odd.cells[1], ['Chọn.pdf', 'Chỉ in trang: 1, 3-4']);
+  assert.throws(() => coverRows([{ ...f, page_range: '12' }]), /Invalid page range/);
+});
+
+test('the guide shows the local time it was sent to print, on the title line', async () => {
+  const font = { widthOfTextAtSize: (text, size) => [...text].length * size * 0.5 };
+  const face = { hasGlyphForCodePoint: () => true };
+  const files = [{ name: 'Tài liệu.pdf', pages: 2, copies: 1, duplex: 1, orient: 'portrait' }];
+  const sent = new Date(2026, 0, 5, 9, 7);
+  const { texts, width } = coverLayout('Nguyễn Văn A', files, font, face, sent);
+  const stamp = texts.find((t) => t.text === 'Ngày giờ gửi in: 05/01/2026 09:07');
+  const title = texts.find((t) => t.text === 'DANH SÁCH ĐÓNG GÁY');
+  assert.equal(stamp.y, title.y);
+  assert(stamp.x > title.x + font.widthOfTextAtSize(title.text, title.size));
+  assert(stamp.x + font.widthOfTextAtSize(stamp.text, stamp.size) <= width - 30);
+  assert.equal((await PDFDocument.load(await makeCover('Nguyễn Văn A', files, sent))).getPageCount(), 1);
+});
+
 test('table wraps full names without overlap and rejects overflow', async () => {
   const font = { widthOfTextAtSize: (text, size) => [...text].length * size * 0.5 };
   const face = { hasGlyphForCodePoint: () => true };
@@ -48,6 +74,58 @@ test('table wraps full names without overlap and rejects overflow', async () => 
   await assert.rejects(makeCover('A', [{ ...files[0], name: 'dài'.repeat(2000) }]), /does not fit/);
   await assert.rejects(makeCover('A', [{ ...files[0], name: 'bad\nname.pdf' }]), /unsupported characters/);
   await assert.rejects(makeCover('A', [{ ...files[0], pages: 0 }]), /empty PDF/);
+});
+
+test('server creates the full schema in a clean runtime directory', { timeout: 30000 }, async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'print-queue-schema-'));
+  for (const f of ['server.mjs', 'cover.mjs', 'print-options.mjs', 'index.html']) copyFileSync(path.join(root, f), path.join(dir, f));
+  mkdirSync(path.join(dir, 'node_modules'));
+  for (const pkg of ['pdf-lib', '@pdf-lib']) symlinkSync(path.join(root, 'node_modules', pkg), path.join(dir, 'node_modules', pkg), 'dir');
+  const port = await new Promise((resolve) => {
+    const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); });
+  });
+  const proc = spawn(process.execPath, ['server.mjs'], {
+    cwd: dir,
+    env: { ...process.env, PORT: String(port), REAL_PRINT: '0' },
+    stdio: 'ignore',
+  });
+  t.after(async () => {
+    if (proc.exitCode === null) {
+      const exited = new Promise((resolve) => proc.once('exit', resolve));
+      proc.kill('SIGTERM');
+      await exited;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const base = `http://127.0.0.1:${port}`;
+  let state;
+  const end = Date.now() + 10000;
+  while (Date.now() < end) {
+    try {
+      const response = await fetch(base + '/state');
+      if (response.ok) {
+        state = await response.json();
+        break;
+      }
+    } catch {}
+    await delay(100);
+  }
+  assert.deepEqual(state?.batches, []);
+  assert(existsSync(path.join(dir, 'uploads')));
+
+  const db = new DatabaseSync(path.join(dir, 'queue.db'));
+  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+    .all().map((row) => row.name);
+  assert.deepEqual(tables, ['batches', 'covers', 'files', 'settings']);
+  const columns = (table) => db.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name);
+  assert.deepEqual(columns('batches'), ['id', 'customer', 'pos']);
+  assert.deepEqual(columns('covers'), ['batch', 'printer', 'id', 'status']);
+  assert.deepEqual(columns('files'), [
+    'id', 'batch', 'name', 'pages', 'orient', 'duplex', 'status', 'printer', 'error', 'copies', 'sent_at', 'page_range',
+  ]);
+  assert.deepEqual(columns('settings'), ['key', 'value']);
+  db.close();
 });
 
 test('covered batches dispatch first, isolate printers, stop, retry and restart', { timeout: 60000 }, async (t) => {
@@ -137,6 +215,16 @@ export async function print(file, options) {
   const getBatch = async (id) => (await state()).batches.find((b) => b.id === id);
   start();
   await wait(state);
+  const migrated = new DatabaseSync(path.join(dir, 'queue.db'));
+  const migratedColumns = migrated.prepare('PRAGMA table_info(files)').all().map((row) => row.name);
+  assert(migratedColumns.includes('copies'));
+  assert(migratedColumns.includes('sent_at'));
+  assert.deepEqual(
+    migrated.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('settings','covers') ORDER BY name")
+      .all().map((row) => row.name),
+    ['covers', 'settings'],
+  );
+  migrated.close();
   const old = (await getBatch('legacy-batch')).files[0];
   assert.equal(old.orient, 'landscape');
   assert.equal(old.duplex, 0);
@@ -214,6 +302,45 @@ export async function print(file, options) {
   assert((await getBatch(a)).files.some((f) => f.error));
   assert.equal(calls().length, beforeStop + 1);
 
+  await action({ action: 'again', id: a });
+  // page ranges: validated, saved, printed, frozen once queued, and kept across a restart
+  const ranged = await batch('Synthetic ranges');
+  const r = await upload(ranged, 'range.pdf', 11);
+  const rangedFile = async () => (await getBatch(ranged)).files[0];
+  const set = (range, extra) => action({ action: 'set', id: r, copies: 2, duplex: 1, orient: 'portrait', range, ...extra });
+  assert.equal((await rangedFile()).page_range, null);
+  assert.equal((await set('2-3')).status, 200);
+  for (const bad of ['12', '3-2', '3,1', '2,2', 'x']) {
+    const res = await set(bad, { copies: 9 });
+    assert.equal(res.status, 400);
+    assert.match(res.error, /Invalid page range/);
+  }
+  assert.equal((await rangedFile()).page_range, '2-3');
+  assert.equal((await rangedFile()).copies, 2);
+  await set(undefined); // a request without a range keeps it
+  assert.equal((await rangedFile()).page_range, '2-3');
+  const beforeStale = calls().length;
+  const stale = await action({ action: 'printAll', id: ranged, printer: 'Demo printer A', ranges: { [r]: '1' } });
+  assert.match(stale.error, /Page selection changed/);
+  assert.equal((await rangedFile()).status, 'new');
+  const tamper = (value) => { const db = new DatabaseSync(path.join(dir, 'queue.db')); db.prepare('UPDATE files SET page_range=? WHERE id=?').run(value, r); db.close(); };
+  tamper('99');
+  for (const data of [{ action: 'print', id: r }, { action: 'printAll', id: ranged }, { action: 'printAll', id: ranged, cover: true }]) {
+    assert.match((await action({ ...data, printer: 'Demo printer A' })).error, /Invalid page range/);
+  }
+  assert.equal((await rangedFile()).status, 'new');
+  assert.equal(calls().length, beforeStale);
+  tamper('2-3');
+  assert.equal((await action({ action: 'printAll', id: ranged, printer: 'Demo printer A', cover: true, ranges: { [r]: '2-3' } })).status, 200);
+  await set('1');
+  await action({ action: 'set', id: r, copies: 1, duplex: 0, orient: 'portrait', range: '' });
+  await wait(async () => (await rangedFile()).status === 'sent');
+  const sent = calls().slice(beforeStale);
+  assert(!('pages' in sent[0]));
+  assert.deepEqual([sent[1].pages, sent[1].copies, sent[1].side], ['2-3', 2, 'duplexlong']);
+  await set('1'); // already sent: nothing changes
+  assert.equal((await rangedFile()).page_range, '2-3');
+
   await action({ action: 'printAll', id: a, printer: 'Demo printer A', cover: true });
   await stop();
   start();
@@ -224,6 +351,8 @@ export async function print(file, options) {
   assert(restarted.files.some((f) => f.error));
   assert.equal(restarted.files.find((f) => f.id === f2).duplex, 0);
   assert.equal((await getBatch('legacy-batch')).files[0].duplex, 0);
+  assert.equal((await getBatch('legacy-batch')).files[0].page_range, null);
+  assert.equal((await getBatch(ranged)).files[0].page_range, '2-3');
   await stop();
   start(false);
   await wait(state);

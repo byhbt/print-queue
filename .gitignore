@@ -1,2 +1,6 @@
 /uploads/
 /.print-runtime/
+/queue.db
+/queue.db-journal
+/queue.db-shm
+/queue.db-wal

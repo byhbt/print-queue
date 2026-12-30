@@ -37,7 +37,9 @@ section{border-left-color:var(--c);scroll-margin:150px 0 20px}
 .file .name{flex:1 1 200px;font-weight:600;overflow-wrap:anywhere}.file .name small{display:block;font-weight:400;color:var(--c)}
 .group{display:flex}.group button,.group input{border-radius:0;margin-right:-2px;padding:4px 12px}
 .group>:first-child{border-radius:10px 0 0 10px}.group>:last-child{border-radius:0 10px 10px 0}
-.copies{width:76px;text-align:center;font-weight:600}.step{min-width:48px;font-size:1.2rem}
+.copiesField{display:flex;align-items:center;gap:8px}.copies{width:76px;text-align:center;font-weight:600}
+.pageRange{display:flex;flex-direction:column;font-weight:600}.pageRange input{width:150px;font-weight:600}.pageRange small{font-weight:400;color:#475467}
+.pageRange input[aria-invalid=true]{border-color:#b91c1c}.file .warn{flex-basis:100%;margin:0}
 .actions{margin-top:12px}
 .coverChoice{display:flex;align-items:center;gap:8px;max-width:440px;font-weight:600}
 .coverChoice input{min-height:28px;width:28px;flex:none}
@@ -83,7 +85,7 @@ const T = {
     newCustomer: '➕ Khách mới', customers: '📋 Danh sách khách', customer: 'Tên khách (không bắt buộc)', guest: 'Khách', queue: 'Cần làm', finished: 'Đã xong',
     emptyQueue: 'Không có khách nào đang chờ.', emptyDone: 'Chưa có đơn nào xong.',
     new: '● Chưa in', waiting: '⏳ Đang chờ', sending: '🖨 Đang in', done: '✓ Đã gửi in', problem: '⚠ Có lỗi',
-    files: (n) => n + ' tệp', pages: (n) => n + ' trang', realPages: (n) => n + ' trang thật', blanks: (n) => n + ' trang trắng thêm',
+    files: (n) => n + ' tệp', pages: (n) => n + ' trang', pdfPages: (n) => n + ' trang PDF', blanks: (n) => n + ' trang trắng',
     times: (n) => ' × ' + n + ' bản',
     chooseFirst: 'Bấm ▾ cạnh nút IN để chọn máy in.', noTarget: 'Chưa có máy in', choosePrinter: (c) => 'Chọn máy in cho ' + c,
     noDefault: 'Chưa đặt máy in mặc định.', defaultGone: (p) => 'Máy mặc định “' + p + '” đang không dùng được hoặc đã ẩn. Hãy chọn máy khác.',
@@ -94,8 +96,11 @@ const T = {
     hide: 'Ẩn', unhide: 'Hiện lại', hiddenState: 'Đã ẩn', openSettings: '⚙ Cài đặt máy in', uploading: '⏳ Đang tải tệp…', noFiles: 'Chưa có tệp',
     fNew: 'Chưa in', fWaiting: (p) => 'Đang chờ máy ' + p, fStuck: (p) => 'Máy ' + p + ' đang không dùng được. Bấm DỪNG rồi chọn máy khác.',
     fSending: 'Đang gửi tới máy in', fSent: (p) => 'Đã gửi tới ' + p,
-    copies: 'Số bản', fewer: 'Bớt một bản', more: 'Thêm một bản', portrait: 'Dọc', landscape: 'Ngang', one: '1 mặt', two: '2 mặt',
+    copies: 'Số bản', portrait: 'Dọc', landscape: 'Ngang', one: '1 mặt', two: '2 mặt',
     duplexHint: '2 mặt, lật trang sang trái',
+    pageRange: 'Trang in', choosePages: 'Chọn trang in…', printAllPages: 'In tất cả trang', allPages: 'Tất cả', rangeExample: 'vd: 2-3 hoặc 1,3-5', selected: (r, n) => 'chọn trang ' + r + ' (PDF gốc ' + n + ' trang)',
+    ePageRange: (n) => '⚠ Trang in không hợp lệ, chưa thể in. Nhập số từ 1 đến ' + n + ', tăng dần và không lặp, vd: 2-3 hoặc 1,3-5. Để trống để in tất cả.',
+    eRange: 'Trang in không hợp lệ. Kiểm tra lại số trang của từng tệp.', eRangeChanged: 'Trang in đã thay đổi. Kiểm tra lại rồi bấm IN.',
     cover: 'In tờ danh sách đóng gáy trước',
     coverActive: 'Đang in danh sách và tệp; nếu dừng hoặc lỗi, bỏ danh sách và chọn in lại.',
     eCoverFit: 'Danh sách không vừa một trang. Hãy bỏ chọn danh sách, hoặc chia tệp thành các khách nhỏ hơn.',
@@ -125,7 +130,7 @@ const T = {
     emptyQueue: 'No customers waiting.', emptyDone: 'Nothing finished yet.',
     new: '● Not printed', waiting: '⏳ Waiting', sending: '🖨 Printing', done: '✓ Sent to printer', problem: '⚠ Problem',
     files: (n) => n + (n === 1 ? ' file' : ' files'), pages: (n) => n + (n === 1 ? ' page' : ' pages'),
-    realPages: (n) => n + (n === 1 ? ' real page' : ' real pages'), blanks: (n) => n + (n === 1 ? ' added blank page' : ' added blank pages'),
+    pdfPages: (n) => n + (n === 1 ? ' PDF page' : ' PDF pages'), blanks: (n) => n + (n === 1 ? ' blank page' : ' blank pages'),
     times: (n) => ' × ' + n + ' copies',
     chooseFirst: 'Press ▾ next to PRINT to choose a printer.', noTarget: 'No printer', choosePrinter: (c) => 'Choose a printer for ' + c,
     noDefault: 'No default printer is set.', defaultGone: (p) => 'The default printer “' + p + '” is unavailable or hidden. Pick another one.',
@@ -136,8 +141,11 @@ const T = {
     hide: 'Hide', unhide: 'Show again', hiddenState: 'Hidden', openSettings: '⚙ Printer settings', uploading: '⏳ Adding files…', noFiles: 'No files yet',
     fNew: 'Not printed', fWaiting: (p) => 'Waiting for ' + p, fStuck: (p) => p + ' is not available. Press STOP and pick another printer.',
     fSending: 'Sending to the printer', fSent: (p) => 'Sent to ' + p,
-    copies: 'Copies', fewer: 'One copy fewer', more: 'One more copy', portrait: 'Portrait', landscape: 'Landscape', one: '1-sided', two: '2-sided',
+    copies: 'Copies', portrait: 'Portrait', landscape: 'Landscape', one: '1-sided', two: '2-sided',
     duplexHint: '2-sided, open to left',
+    pageRange: 'Pages', choosePages: 'Choose pages…', printAllPages: 'Print all pages', allPages: 'All', rangeExample: 'e.g. 2-3 or 1,3-5', selected: (r, n) => 'pages ' + r + ' chosen (original PDF: ' + n + ' pages)',
+    ePageRange: (n) => '⚠ Invalid pages, cannot print yet. Use numbers from 1 to ' + n + ', increasing without repeats, e.g. 2-3 or 1,3-5. Leave blank to print all.',
+    eRange: 'Invalid page range. Check the pages of each file.', eRangeChanged: 'The page selection changed. Check it and press PRINT again.',
     cover: 'Print stapling list first',
     coverActive: 'Printing the list and files; if stopped or failed, discard the list and select it again.',
     eCoverFit: 'The list will not fit on one page. Untick the list, or split the files into smaller batches.',
@@ -175,6 +183,8 @@ let flash, scroll, wasDone;
 const opened = new Set(); // "more" menus that stay open across redraws
 const uploading = new Map();
 const coverChoice = new Map(); // only what the operator ticked or unticked
+const badRanges = new Map(); // file id -> typed page range that is not valid; blocks printing that file
+const choosing = new Set(); // files whose page box is open
 let focusable = new Map(); // redraws replace the buttons, so keyboard focus is restored by key
 $('price').value = load('price') || 300;
 
@@ -188,6 +198,8 @@ function explain(m) {
   if (m.startsWith('File is too large')) return t('eLarge');
   if (m.endsWith(' is not a readable PDF.')) return t('ePdf', m.slice(0, -' is not a readable PDF.'.length));
   if (m === 'Batch not found.') return t('eBatch');
+  if (m === 'Invalid page range.') return t('eRange');
+  if (m === 'Page selection changed.') return t('eRangeChanged');
   if (m === 'Cover does not fit on one page.') return t('eCoverFit');
   if (m === 'Cover contains unsupported characters.') return t('eCoverText');
   if (m === 'Cover font is unavailable.') return t('eCoverFont');
@@ -220,13 +232,22 @@ async function post(url, data) {
 }
 // one action at a time, so "set copies" always reaches the server before "print"
 let chain = Promise.resolve(), pending = 0;
+const unsaved = new Set(); // files whose change did not reach the server; a print queued behind it is dropped
 function act(data) {
   pending++;
   shown = '';
   clearErrors();
   chain = chain.then(async () => {
-    try { await post('/action', JSON.stringify(data)); } catch (e) { fail(e.message); }
-    if (!--pending) await refresh();
+    try {
+      if (!Object.keys(data.ranges ?? {}).some((id) => unsaved.has(id))) await post('/action', JSON.stringify(data));
+    } catch (e) {
+      if (data.action === 'set') unsaved.add(data.id);
+      fail(e.message);
+    }
+    if (!--pending) {
+      unsaved.clear();
+      await refresh();
+    }
   });
 }
 async function newBatch() {
@@ -259,29 +280,52 @@ async function upload(list, batch) {
   await refresh();
 }
 
+// same rules as parsePages in print-options.mjs, which the server enforces
+function parsePages(text, pages) {
+  const input = String(text ?? '').trim().replace(/\s*([,-])\s*/g, '$1');
+  if (!input) return { range: '', count: pages };
+  const parts = [];
+  let last = 0, count = 0;
+  for (const part of input.split(',')) {
+    const m = /^(\d+)(?:-(\d+))?$/.exec(part);
+    const from = Number(m?.[1]), to = Number(m?.[2] ?? m?.[1]);
+    if (!m || from <= last || to < from || to > pages) return null;
+    parts.push(m[2] ? from + '-' + to : String(from));
+    count += to - from + 1;
+    last = to;
+  }
+  return { range: parts.join(','), count };
+}
+const printedPages = (f) => parsePages(f.page_range, f.pages)?.count ?? f.pages;
+
 // the shop charges both sides of a sheet, so an odd 2-sided copy gets one blank page added
 function count(files) {
   let real = 0, blank = 0;
   for (const f of files) {
-    real += f.pages * f.copies;
-    if (f.duplex && f.pages % 2) blank += f.copies;
+    real += printedPages(f) * f.copies;
+    if (f.duplex && printedPages(f) % 2) blank += f.copies;
   }
   return { real, blank, total: real + blank };
 }
 const filePages = (f) => {
-  const blank = f.duplex ? f.pages % 2 : 0;
-  if (!blank && f.copies === 1) return t('pages', f.pages);
-  const one = blank ? t('pages', f.pages) + ' + ' + t('blanks', blank) : t('pages', f.pages);
-  return (blank && f.copies > 1 ? '(' + one + ')' : one) + (f.copies > 1 ? t('times', f.copies) : '') + ' = ' + t('pages', count([f]).total);
+  const pages = printedPages(f);
+  const blank = f.duplex ? pages % 2 : 0;
+  const which = f.page_range ? t('selected', f.page_range, f.pages) + ': ' : '';
+  if (!blank && f.copies === 1) return which + t('pages', pages);
+  const one = blank ? t('pdfPages', pages) + ' + ' + t('blanks', blank) : t('pdfPages', pages);
+  return which + (blank && f.copies > 1 ? '(' + one + ')' : one) + (f.copies > 1 ? t('times', f.copies) : '') + ' = ' + t('pages', count([f]).total);
 };
 
 // redrawing mid-click or mid-typing would swallow the input, so wait until it is over
 let pressed = false, stale = false;
 function render() {
   if (!state) return;
-  if (pressed || document.activeElement?.classList.contains('copies')) return (stale = true);
+  if (pressed || ['copies', 'range'].some((c) => document.activeElement?.classList.contains(c))) return (stale = true);
   stale = false;
   const { admin, real, batches, printers, defaultPrinter } = state;
+  // a typo is only worth keeping while its file can still be edited
+  const editableIds = new Set(batches.flatMap((b) => b.files).filter((f) => f.status === 'new').map((f) => f.id));
+  for (const id of badRanges.keys()) if (!editableIds.has(id)) badRanges.delete(id);
   const shownPrinters = printers.filter((p) => p.available && !p.hidden);
   const usable = shownPrinters.map((p) => p.name);
   const focused = focusNext ?? document.activeElement?.dataset?.focus;
@@ -363,9 +407,20 @@ function card(b, { admin, usable, defaultPrinter, first }) {
   const wanted = chosen.get(b.id) ?? defaultPrinter;
   const printer = usable.includes(wanted) ? wanted : undefined;
   const other = Boolean(printer && defaultPrinter && printer !== defaultPrinter);
+  // print buttons also follow the page boxes while they are typed in, before any redraw
+  const gates = [];
+  const gate = (btn, off, files) => {
+    const sync = () => (btn.disabled = off || files.some((f) => badRanges.has(f.id)));
+    gates.push(sync);
+    sync();
+  };
+  const regate = () => gates.forEach((sync) => sync());
   // asks before spending money on a printer that is not the default
   const print = (files, data) => {
-    if (!other || confirm(t('askOther', printer, count(files).total + (data.cover ? 1 : 0)))) act({ ...data, printer });
+    // checked at click time: leaving the range box and clicking PRINT happens before any redraw
+    if (files.some((f) => badRanges.has(f.id))) return render();
+    const ranges = Object.fromEntries(files.map((f) => [f.id, f.page_range ?? '']));
+    if (!other || confirm(t('askOther', printer, count(files).total + (data.cover ? 1 : 0)))) act({ ...data, printer, ranges });
   };
   const stuck = (f) => f.status === 'waiting' && !usable.includes(f.printer);
   const has = (status) => b.files.some((f) => f.status === status);
@@ -383,10 +438,10 @@ function card(b, { admin, usable, defaultPrinter, first }) {
   el('span', t(kind), head, 'badge');
   el('h2', guestName(b), head);
   el('span', t('files', b.files.length) + ' · '
-    + (blank ? t('realPages', real) + ' + ' + t('blanks', blank) + ' = ' : '') + t('pages', total) + ' · '
+    + (blank ? t('pdfPages', real) + ' + ' + t('blanks', blank) + ' = ' : '') + t('pages', total) + ' · '
     + (total * $('price').value).toLocaleString(lang === 'vi' ? 'vi-VN' : 'en-US') + ' ' + t('currency'), head, 'total right');
 
-  for (const f of b.files) fileRow(f, b, box, { admin, stuck: stuck(f), printer, print });
+  for (const f of b.files) fileRow(f, b, box, { admin, stuck: stuck(f), printer, print, gate, regate });
   if (b.cover) el('p', t('coverActive'), box, 'warn');
   if (busy) el('p', t('uploading'), box, 'total');
   else if (!b.files.length) el('p', t('noFiles'), box);
@@ -439,7 +494,7 @@ function card(b, { admin, usable, defaultPrinter, first }) {
   if (ready.length) {
     const all = button(t('print') + ' (' + t('files', ready.length) + ')', group, () => print(ready, { action: 'printAll', id: b.id, cover: cover() }), color);
     el('small', printer ? '→ ' + printer : t('noTarget'), all);
-    all.disabled = busy || !printer || !!b.cover;
+    gate(all, busy || !printer || !!b.cover, ready);
   }
   const open = menu === b.id && usable.length > 0 && !b.cover;
   const caret = focusKey(button(ready.length ? '▾' : '🖨 ' + (printer ?? t('noTarget')) + ' ▾', group, () => {
@@ -467,7 +522,7 @@ function card(b, { admin, usable, defaultPrinter, first }) {
   }
 }
 
-function fileRow(f, b, box, { admin, stuck, printer, print }) {
+function fileRow(f, b, box, { admin, stuck, printer, print, gate, regate }) {
   const kind = f.error || stuck ? 'problem' : { new: 'new', waiting: 'waiting', sending: 'sending', sent: 'done' }[f.status];
   const row = el('div', '', box, 'row file ' + kind);
   const name = el('div', '', row, 'name');
@@ -485,33 +540,77 @@ function fileRow(f, b, box, { admin, stuck, printer, print }) {
   } else {
     const set = (change) => {
       Object.assign(f, change);
-      act({ action: 'set', id: f.id, orient: f.orient, duplex: f.duplex, copies: f.copies });
+      act({ action: 'set', id: f.id, orient: f.orient, duplex: f.duplex, copies: f.copies, range: f.page_range ?? '' });
       render();
     };
     const setCopies = (n) => set({ copies: Math.min(Math.max(Math.trunc(n) || 1, 1), 999) });
-    el('span', t('copies'), row);
-    const stepper = el('span', '', row, 'group');
-    button('−', stepper, () => setCopies(f.copies - 1), 'step').title = t('fewer');
-    const input = Object.assign(el('input', '', stepper, 'copies'), { type: 'text', inputMode: 'numeric', value: f.copies, ariaLabel: t('copies') });
+    const copies = el('label', t('copies'), row, 'copiesField');
+    const input = Object.assign(el('input', '', copies, 'copies'), { type: 'text', inputMode: 'numeric', value: f.copies, ariaLabel: t('copies') });
     input.onfocus = () => input.select();
     input.onchange = () => setCopies(input.value);
     input.onkeydown = (e) => { if (e.key === 'Enter') input.blur(); };
     input.onblur = () => setTimeout(() => { if (stale) render(); });
-    button('+', stepper, () => setCopies(f.copies + 1), 'step').title = t('more');
     const orient = el('span', '', row, 'group');
     for (const o of ['portrait', 'landscape']) button(t(o), orient, () => set({ orient: o }), f.orient === o ? 'on' : '');
     const sides = el('span', '', row, 'group');
     sides.title = t('duplexHint');
     for (const d of [0, 1]) button(t(d ? 'two' : 'one'), sides, () => set({ duplex: d }), f.duplex === d ? 'on' : '');
+    // most files print every page, so the box only shows once asked for
+    if (f.page_range || badRanges.has(f.id)) choosing.add(f.id);
+    if (choosing.has(f.id)) pageField(f, row, set, regate);
+    else {
+      focusKey(button(t('choosePages'), row, () => {
+        choosing.add(f.id);
+        focusNext = 'range:' + f.id;
+        render();
+      }), 'pages:' + f.id);
+    }
   }
   if (!admin || done) return;
   // the big button covers a single new file
   if (f.status === 'sent' || (f.status === 'new' && b.files.length > 1)) {
     const one = button(t(f.status === 'sent' ? 'reprint' : 'printOne'), row, () => print([f], { action: 'print', id: f.id }));
-    one.disabled = !printer || !!b.cover;
+    gate(one, !printer || !!b.cover, [f]);
   }
   const remove = button(t('remove'), row, () => { if (confirm(t('askFile', f.name))) act({ action: 'removeFile', id: f.id }); }, 'danger');
   remove.disabled = !!b.cover;
+}
+
+function pageField(f, row, set, regate) {
+  const field = el('label', t('pageRange'), row, 'pageRange');
+  // redraws wait while typing here, like in the copies box
+  const range = focusKey(Object.assign(el('input', '', field, 'range'), {
+    type: 'text', maxLength: 200, value: badRanges.get(f.id) ?? f.page_range ?? '', placeholder: t('allPages'),
+  }), 'range:' + f.id);
+  range.setAttribute('aria-invalid', String(badRanges.has(f.id)));
+  el('small', t('rangeExample'), field);
+  const wasBad = badRanges.has(f.id);
+  // a corrected entry unblocks PRINT at once, so one click both saves (on blur) and prints
+  range.oninput = () => {
+    if (parsePages(range.value, f.pages)) badRanges.delete(f.id);
+    else if (wasBad) badRanges.set(f.id, range.value);
+    regate();
+  };
+  range.onchange = () => {
+    const selection = parsePages(range.value, f.pages);
+    if (selection) {
+      badRanges.delete(f.id);
+      set({ page_range: selection.range });
+    } else {
+      badRanges.set(f.id, range.value);
+      render();
+    }
+  };
+  range.onkeydown = (e) => { if (e.key === 'Enter') range.blur(); };
+  range.onblur = () => setTimeout(() => { if (stale) render(); });
+  focusKey(button(t('printAllPages'), row, () => {
+    choosing.delete(f.id);
+    badRanges.delete(f.id);
+    focusNext = 'pages:' + f.id;
+    if (f.page_range) set({ page_range: '' });
+    else render();
+  }), 'all:' + f.id);
+  if (badRanges.has(f.id)) el('p', t('ePageRange', f.pages), row, 'warn').setAttribute('role', 'alert');
 }
 
 // tell the owner where a customer went when their card leaves the queue
