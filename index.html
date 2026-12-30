@@ -13,6 +13,10 @@ button,.btn,summary{cursor:pointer}button:disabled{opacity:.45;cursor:default}
 button.on{background:#1d4ed8;border-color:#1d4ed8;color:#fff;font-weight:600}
 .print{background:#15803d;border-color:#15803d;color:#fff;font-size:1.35rem;font-weight:700;min-height:72px;min-width:240px}
 .print small{display:block;font-size:1rem;font-weight:600}.print.other{background:#b45309;border-color:#b45309}
+.split{display:flex;flex-direction:column;gap:6px}.split>.group>.print:first-child{flex:1}
+.print.caret{min-width:64px;border-left:2px solid #fff}.printMenu{display:flex;flex-direction:column;gap:6px;max-width:420px}
+.printMenu button{text-align:left;overflow-wrap:anywhere}
+.chip{padding:6px 14px;border:2px solid #d0d5dd;border-radius:10px}
 .warn{margin:8px 0 0;padding:8px 14px;border:2px solid #b45309;border-radius:10px;background:#fffaeb;color:#7a2e0e;font-weight:600}
 #settings[open]{display:block;padding-bottom:20px}#add{margin-left:10px}#printerSettings{margin-top:14px}#printerSettings .row{max-width:760px;margin-top:8px}
 .stop{background:#b45309;border-color:#b45309;color:#fff;font-weight:600;min-height:60px}
@@ -81,7 +85,7 @@ const T = {
     new: '● Chưa in', waiting: '⏳ Đang chờ', sending: '🖨 Đang in', done: '✓ Đã gửi in', problem: '⚠ Có lỗi',
     files: (n) => n + ' tệp', pages: (n) => n + ' trang', realPages: (n) => n + ' trang thật', blanks: (n) => n + ' trang trắng thêm',
     times: (n) => ' × ' + n + ' bản',
-    chooseFirst: 'Chưa chọn máy in. Bấm vào một máy in ở trên.',
+    chooseFirst: 'Bấm ▾ cạnh nút IN để chọn máy in.', noTarget: 'Chưa có máy in', choosePrinter: (c) => 'Chọn máy in cho ' + c,
     noDefault: 'Chưa đặt máy in mặc định.', defaultGone: (p) => 'Máy mặc định “' + p + '” đang không dùng được hoặc đã ẩn. Hãy chọn máy khác.',
     pickedGone: (p) => 'Máy đã chọn “' + p + '” đang không dùng được hoặc đã ẩn. Hãy chọn máy khác.',
     notDefault: (p) => '⚠ Đang chọn máy KHÁC máy mặc định: ' + p, backToDefault: 'Về máy mặc định',
@@ -92,9 +96,9 @@ const T = {
     fSending: 'Đang gửi tới máy in', fSent: (p) => 'Đã gửi tới ' + p,
     copies: 'Số bản', fewer: 'Bớt một bản', more: 'Thêm một bản', portrait: 'Dọc', landscape: 'Ngang', one: '1 mặt', two: '2 mặt',
     duplexHint: '2 mặt, lật trang sang trái',
-    cover: 'In tờ danh sách đóng gáy trước (1 tờ thêm, chưa tính vào giá)',
+    cover: 'In tờ danh sách đóng gáy trước',
     coverActive: 'Đang in danh sách và tệp; nếu dừng hoặc lỗi, bỏ danh sách và chọn in lại.',
-    eCoverFit: 'Danh sách không vừa một trang. Hãy chia tệp thành các khách nhỏ hơn.',
+    eCoverFit: 'Danh sách không vừa một trang. Hãy bỏ chọn danh sách, hoặc chia tệp thành các khách nhỏ hơn.',
     eCoverText: 'Danh sách có ký tự không được hỗ trợ. Hãy đổi tên khách hoặc tệp.',
     eCoverFont: 'Không tìm thấy phông chữ cho danh sách.',
     eCoverBusy: 'Danh sách của khách đang được xử lý. Hãy chờ hoặc dừng.',
@@ -123,7 +127,7 @@ const T = {
     files: (n) => n + (n === 1 ? ' file' : ' files'), pages: (n) => n + (n === 1 ? ' page' : ' pages'),
     realPages: (n) => n + (n === 1 ? ' real page' : ' real pages'), blanks: (n) => n + (n === 1 ? ' added blank page' : ' added blank pages'),
     times: (n) => ' × ' + n + ' copies',
-    chooseFirst: 'No printer selected. Press a printer above.',
+    chooseFirst: 'Press ▾ next to PRINT to choose a printer.', noTarget: 'No printer', choosePrinter: (c) => 'Choose a printer for ' + c,
     noDefault: 'No default printer is set.', defaultGone: (p) => 'The default printer “' + p + '” is unavailable or hidden. Pick another one.',
     pickedGone: (p) => 'The selected printer “' + p + '” is unavailable or hidden. Pick another one.',
     notDefault: (p) => '⚠ NOT the default printer: ' + p, backToDefault: 'Back to default',
@@ -134,9 +138,9 @@ const T = {
     fSending: 'Sending to the printer', fSent: (p) => 'Sent to ' + p,
     copies: 'Copies', fewer: 'One copy fewer', more: 'One more copy', portrait: 'Portrait', landscape: 'Landscape', one: '1-sided', two: '2-sided',
     duplexHint: '2-sided, open to left',
-    cover: 'Print stapling list first (1 extra sheet, excluded from estimate)',
+    cover: 'Print stapling list first',
     coverActive: 'Printing the list and files; if stopped or failed, discard the list and select it again.',
-    eCoverFit: 'The list will not fit on one page. Split the files into smaller batches.',
+    eCoverFit: 'The list will not fit on one page. Untick the list, or split the files into smaller batches.',
     eCoverText: 'The list contains unsupported characters. Rename the customer or file.',
     eCoverFont: 'The font for the list is unavailable.',
     eCoverBusy: 'This batch list is in progress. Wait or stop it.',
@@ -163,12 +167,15 @@ const load = (key) => { try { return localStorage.getItem(key); } catch { return
 const save = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
 
 let lang = load('lang') === 'en' ? 'en' : 'vi';
-let picked; // printer chosen for now; without one, the saved default applies
+const chosen = new Map(); // batch id -> printer picked for it; without one, the saved default applies
+let menu; // batch id whose printer list is open
+let focusNext;
 let done = false, shown = '', state, offline = false, errors = [];
 let flash, scroll, wasDone;
 const opened = new Set(); // "more" menus that stay open across redraws
 const uploading = new Map();
-const covers = new Set();
+const coverChoice = new Map(); // only what the operator ticked or unticked
+let focusable = new Map(); // redraws replace the buttons, so keyboard focus is restored by key
 $('price').value = load('price') || 300;
 
 const t = (key, ...a) => (typeof T[lang][key] === 'function' ? T[lang][key](...a) : T[lang][key]);
@@ -277,10 +284,9 @@ function render() {
   const { admin, real, batches, printers, defaultPrinter } = state;
   const shownPrinters = printers.filter((p) => p.available && !p.hidden);
   const usable = shownPrinters.map((p) => p.name);
-  // never fall back to another printer: it could be a much more expensive one
-  const wanted = picked ?? defaultPrinter;
-  const printer = usable.includes(wanted) ? wanted : undefined;
-  const other = Boolean(printer && defaultPrinter && printer !== defaultPrinter);
+  const focused = focusNext ?? document.activeElement?.dataset?.focus;
+  focusNext = undefined;
+  focusable = new Map();
 
   document.documentElement.lang = lang;
   document.title = $('title').textContent = t('title');
@@ -292,23 +298,18 @@ function render() {
   $('printers').replaceChildren();
   el('strong', t('printer'), $('printers'));
   for (const p of shownPrinters) {
-    const label = (p.name === defaultPrinter ? '★ ' : '') + p.name + ' · ' + t('ready');
-    const b = button(label, $('printers'), () => { picked = p.name; render(); }, admin && p.name === printer ? 'on' : '');
-    b.disabled = !admin;
+    el('span', (p.name === defaultPrinter ? '★ ' : '') + p.name + ' · ' + t('ready'), $('printers'), 'chip');
   }
   if (!usable.length) el('strong', t('noPrinter'), $('printers'), 'problem badge');
 
   const warning = $('printerWarning');
   warning.replaceChildren();
   const openSettings = () => { $('settings').open = true; $('printerSettings').scrollIntoView({ block: 'center' }); };
-  if (admin && (usable.length || wanted)) {
-    if (!printer) {
-      el('span', !wanted ? t('noDefault') + ' ' + t('chooseFirst') : wanted === defaultPrinter ? t('defaultGone', wanted) : t('pickedGone', wanted), warning);
-    } else if (other) {
-      el('span', t('notDefault', printer), warning);
-      if (usable.includes(defaultPrinter)) button(t('backToDefault'), warning, () => { picked = undefined; render(); });
-    } else if (!defaultPrinter) el('span', t('noDefault'), warning);
-    if (!defaultPrinter) button(t('openSettings'), warning, openSettings);
+  if (admin && !defaultPrinter && usable.length) {
+    el('span', t('noDefault') + ' ' + t('chooseFirst'), warning);
+    button(t('openSettings'), warning, openSettings);
+  } else if (admin && defaultPrinter && !usable.includes(defaultPrinter)) {
+    el('span', t('defaultGone', defaultPrinter), warning);
   }
   warning.hidden = !warning.childElementCount;
 
@@ -318,18 +319,11 @@ function render() {
     const row = el('div', '', $('printerSettings'), 'row');
     el('span', p.name + ' · ' + (p.available ? t('ready') : '⚠ ' + printerStatus(p.status)) + (p.hidden ? ' · ' + t('hiddenState') : ''), row);
     const def = button(t(p.name === defaultPrinter ? 'isDefault' : 'makeDefault'), row,
-      () => { picked = undefined; act({ action: 'defaultPrinter', printer: p.name }); }, p.name === defaultPrinter ? 'on right' : 'right');
+      () => { chosen.clear(); menu = undefined; act({ action: 'defaultPrinter', printer: p.name }); }, p.name === defaultPrinter ? 'on right' : 'right');
     def.disabled = !usable.includes(p.name);
     button(t(p.hidden ? 'unhide' : 'hide'), row, () => act({ action: 'hidePrinter', printer: p.name, hidden: !p.hidden }));
   }
 
-  // asks before spending money on a printer that is not the default
-  const print = (files, data) => {
-    if (!other || confirm(t('askOther', printer, count(files).total + (data.cover ? 1 : 0)))) {
-      act({ ...data, printer });
-      if (data.cover) covers.delete(data.id);
-    }
-  };
   $('quick').hidden = $('settings').hidden = !admin;
   $('dropTitle').textContent = t('drop');
   $('dropHint').textContent = t('dropHint');
@@ -354,14 +348,25 @@ function render() {
   const list = done ? batches.filter(isDone).sort((a, b) => lastSent(b) - lastSent(a)) : queue;
   $('list').replaceChildren();
   if (!list.length) el('p', done ? t('emptyDone') : t('emptyQueue'), $('list'), 'empty');
-  for (const b of list) card(b, { admin, usable, printer, print, other, first: b === list[0] });
+  for (const b of list) card(b, { admin, usable, defaultPrinter, first: b === list[0] });
+  focusable.get(focused)?.focus();
   if (scroll) {
     const box = document.querySelector('[data-id="' + scroll + '"]');
     if (box) { box.scrollIntoView({ block: 'nearest' }); scroll = undefined; }
   }
 }
 
-function card(b, { admin, usable, printer, print, other, first }) {
+const focusKey = (e, key) => { e.dataset.focus = key; focusable.set(key, e); return e; };
+
+function card(b, { admin, usable, defaultPrinter, first }) {
+  // never fall back to another printer: it could be a much more expensive one
+  const wanted = chosen.get(b.id) ?? defaultPrinter;
+  const printer = usable.includes(wanted) ? wanted : undefined;
+  const other = Boolean(printer && defaultPrinter && printer !== defaultPrinter);
+  // asks before spending money on a printer that is not the default
+  const print = (files, data) => {
+    if (!other || confirm(t('askOther', printer, count(files).total + (data.cover ? 1 : 0)))) act({ ...data, printer });
+  };
   const stuck = (f) => f.status === 'waiting' && !usable.includes(f.printer);
   const has = (status) => b.files.some((f) => f.status === status);
   const kind = b.files.some((f) => f.error || stuck(f)) ? 'problem'
@@ -412,14 +417,53 @@ function card(b, { admin, usable, printer, print, other, first }) {
   }
   if (has('waiting')) button(t('stop'), main, () => act({ action: 'stop', id: b.id }), 'stop');
   const ready = b.files.filter((f) => f.status === 'new');
+  // a single file can still be reprinted, so the printer list is needed without new files too
+  if (!ready.length && !has('sent')) return;
+  if (!printer) el('p', !wanted ? t('chooseFirst') : t(wanted === defaultPrinter ? 'defaultGone' : 'pickedGone', wanted), box, 'warn');
+  else if (other) {
+    const warn = el('p', t('notDefault', printer) + ' ', box, 'warn');
+    if (usable.includes(defaultPrinter)) button(t('backToDefault'), warn, () => { chosen.delete(b.id); render(); });
+  }
+
+  // the server refuses a list while files of this batch are still printing, so don't tick it then
+  const cover = () => coverChoice.get(b.id) ?? (ready.length > 1 && !has('waiting') && !has('sending'));
   if (ready.length) {
     const label = el('label', '', main, 'coverChoice');
-    const check = Object.assign(el('input', '', label), { type: 'checkbox', checked: covers.has(b.id), disabled: !!b.cover });
-    check.onchange = () => check.checked ? covers.add(b.id) : covers.delete(b.id);
+    const check = focusKey(Object.assign(el('input', '', label), { type: 'checkbox', checked: cover(), disabled: !!b.cover }), 'cover:' + b.id);
+    check.onchange = () => coverChoice.set(b.id, check.checked);
     el('span', t('cover'), label);
-    const all = button(t('print') + ' (' + t('files', ready.length) + ')', main, () => print(ready, { action: 'printAll', id: b.id, cover: covers.has(b.id) }), other ? 'print other' : 'print');
-    el('small', printer ? '→ ' + printer : t('chooseFirst'), all);
+  }
+  const split = el('div', '', main, 'split');
+  const group = el('div', '', split, 'group');
+  const color = other ? 'print other' : 'print';
+  if (ready.length) {
+    const all = button(t('print') + ' (' + t('files', ready.length) + ')', group, () => print(ready, { action: 'printAll', id: b.id, cover: cover() }), color);
+    el('small', printer ? '→ ' + printer : t('noTarget'), all);
     all.disabled = busy || !printer || !!b.cover;
+  }
+  const open = menu === b.id && usable.length > 0 && !b.cover;
+  const caret = focusKey(button(ready.length ? '▾' : '🖨 ' + (printer ?? t('noTarget')) + ' ▾', group, () => {
+    menu = open ? undefined : b.id;
+    focusNext = open ? 'caret:' + b.id : 'pick:' + b.id + ':' + (printer ?? usable[0]);
+    render();
+  }, ready.length ? color + ' caret' : ''), 'caret:' + b.id);
+  caret.title = t('choosePrinter', guestName(b));
+  caret.setAttribute('aria-label', caret.title);
+  caret.setAttribute('aria-expanded', String(open));
+  caret.disabled = !usable.length || !!b.cover;
+  if (!open) return;
+  const list = el('div', '', split, 'printMenu');
+  list.setAttribute('role', 'group');
+  list.setAttribute('aria-label', caret.title);
+  for (const name of usable) {
+    const item = focusKey(button((name === printer ? '✓ ' : '') + (name === defaultPrinter ? '★ ' : '') + name, list, () => {
+      if (name === defaultPrinter) chosen.delete(b.id);
+      else chosen.set(b.id, name);
+      menu = undefined;
+      focusNext = 'caret:' + b.id;
+      render();
+    }, name === printer ? 'on' : ''), 'pick:' + b.id + ':' + name);
+    item.setAttribute('aria-pressed', String(name === printer));
   }
 }
 
@@ -510,6 +554,9 @@ document.addEventListener('pointerdown', () => (pressed = true));
 for (const type of ['pointerup', 'pointercancel']) {
   document.addEventListener(type, () => setTimeout(() => { pressed = false; if (stale) render(); }));
 }
+const closeMenu = () => { menu = undefined; render(); };
+document.addEventListener('click', (e) => { if (menu && !e.target.closest?.('.split')) closeMenu(); });
+document.addEventListener('keydown', (e) => { if (menu && e.key === 'Escape') { focusNext = 'caret:' + menu; closeMenu(); } });
 // handled on the page, so drop keeps working when the list is redrawn
 const zone = (e) => e.target.closest?.('section[data-batch]') ?? $('drop');
 const mark = (box) => document.querySelectorAll('section, #drop').forEach((s) => s.classList.toggle('over', s === box));

@@ -8,23 +8,44 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PDFDocument } from 'pdf-lib';
 import { DatabaseSync } from 'node:sqlite';
-import { coverLines, makeCover } from '../cover.mjs';
+import { coverRows, coverLayout, makeCover } from '../cover.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test('sheet accounting, Unicode, and one-page limit', async () => {
+test('Vietnamese table accounts for each file and copy', async () => {
   const files = [
-    { name: 'Tài liệu.pdf', pages: 3, copies: 2, duplex: 1 },
-    { name: 'second.pdf', pages: 4, copies: 3, duplex: 0 },
+    { name: 'Tài liệu.pdf', pages: 11, copies: 2, duplex: 1, orient: 'landscape' },
+    { name: 'Chẵn.pdf', pages: 4, copies: 3, duplex: 1, orient: 'portrait' },
+    { name: 'Một mặt.pdf', pages: 3, copies: 2, duplex: 0, orient: 'portrait' },
   ];
-  const lines = coverLines('Nguyễn Văn A', files);
-  assert.match(lines[4], /3 pages x 2 copies; 2-sided; 2 sheets\/copy; 4 sheets total/);
-  assert.match(lines[5], /Sheets 1-4; 1 blank back per copy/);
-  assert.match(lines[8], /Sheets 5-16/);
+  const rows = coverRows(files);
+  assert.deepEqual(rows.map((r) => [r.real, r.blank, r.billable, r.sheets]), [
+    [22, 2, 24, 12], [12, 0, 12, 6], [6, 0, 6, 6],
+  ]);
+  assert.deepEqual(rows[0].cells, ['1', 'Tài liệu.pdf', '11', '2', 'Ngang', '2 mặt', '2', '24', '12', '1–12']);
+  assert.equal(rows[1].cells[9], '13–18');
+  assert.equal(rows[2].cells[9], '19–24');
   const cover = await PDFDocument.load(await makeCover('Nguyễn Văn A', files));
   assert.equal(cover.getPageCount(), 1);
+});
+
+test('table wraps full names without overlap and rejects overflow', async () => {
+  const font = { widthOfTextAtSize: (text, size) => [...text].length * size * 0.5 };
+  const face = { hasGlyphForCodePoint: () => true };
+  const name = 'Tài liệu tiếng Việt ' + 'rất dài '.repeat(15) + 'cuối.pdf';
+  const files = [{ name, pages: 11, copies: 1, duplex: 1, orient: 'landscape' }];
+  const layout = coverLayout('Nguyễn Văn A', files, font, face);
+  const cell = layout.boxes[11];
+  const nameLines = layout.texts.filter((t) => t.x === cell.x + 4 && t.y > cell.y && t.y < cell.y + cell.height);
+  assert(nameLines.length > 1);
+  assert.equal(nameLines.map((t) => t.text).join(''), name);
+  assert(nameLines.every((t) => t.y >= cell.y + 4 && t.x + font.widthOfTextAtSize(t.text, t.size) <= cell.x + cell.width - 4));
+  assert(nameLines.every((t, i) => i === 0 || nameLines[i - 1].y - t.y >= 12.5));
+  assert(layout.texts.some((t) => t.text.includes('11 trang PDF + 1 mặt trắng = 12 mặt tính tiền; 6 tờ giấy.')));
+  assert.equal((await PDFDocument.load(await makeCover('Nguyễn Văn A', files))).getPageCount(), 1);
   await assert.rejects(makeCover('A', Array.from({ length: 60 }, () => files[0])), /does not fit/);
+  await assert.rejects(makeCover('A', [{ ...files[0], name: 'dài'.repeat(2000) }]), /does not fit/);
   await assert.rejects(makeCover('A', [{ ...files[0], name: 'bad\nname.pdf' }]), /unsupported characters/);
   await assert.rejects(makeCover('A', [{ ...files[0], pages: 0 }]), /empty PDF/);
 });
@@ -119,6 +140,14 @@ export async function print(file, options) {
   const old = (await getBatch('legacy-batch')).files[0];
   assert.equal(old.orient, 'landscape');
   assert.equal(old.duplex, 0);
+  const tooLarge = await batch('Synthetic overflow');
+  await upload(tooLarge, 'd'.repeat(3000) + '.pdf', 1);
+  const beforeOverflow = calls().length;
+  const rejected = await action({ action: 'printAll', id: tooLarge, printer: 'Demo printer A', cover: true });
+  assert.equal(rejected.status, 400);
+  assert.match(rejected.error, /does not fit on one page/);
+  assert.equal((await getBatch(tooLarge)).files[0].status, 'new');
+  assert.equal(calls().length, beforeOverflow);
   await action({ action: 'hidePrinter', printer: 'Demo printer A', hidden: true });
   assert.equal((await action({ action: 'printAll', id: 'legacy-batch', printer: 'Demo printer A' })).status, 400);
   assert.equal((await getBatch('legacy-batch')).files[0].status, 'new');

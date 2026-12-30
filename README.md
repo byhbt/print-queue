@@ -20,9 +20,13 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
   - drop files onto a customer card (or use "Add files") to add to that customer
   - set copies, orientation and duplex (1-sided / 2-sided) per file before printing; new
     uploads default to portrait and 2-sided, without changing settings on existing files
-  - pick a printer at the top, then print a whole customer or a single file
-  - optionally check the stapling list before printing a customer: a separate one-sided sheet is
-    sent first, showing the customer and the queued files in order with copies and sheet counts
+  - print a whole customer or a single file on the default printer, or press **▾** next to the
+    Print button to pick another printer for that customer only
+  - print the stapling list before a customer's files (ticked automatically when the batch print has
+    more than one file and nothing from that customer is still printing; the operator's own tick or
+    untick is kept until the page is reloaded): a separate one-sided sheet is
+    sent first, with a Vietnamese table of the queued files in order, copies, orientation, print
+    sides, blank and billable sides, physical sheets and sheet ranges for stapling
   - under "Settings": choose the default printer and hide printers that are not used
   - stop a batch that is waiting to print, or send a finished batch back to the queue
   - reorder batches ("Serve first"; "Later" is under "More")
@@ -43,7 +47,9 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
   print after Stop. The app cannot cancel or verify paper already in the printer.
 - Lists use a system Unicode font (Arial on Windows). Unsupported characters or a list that does
   not fit on one legible page are reported before anything is queued; split large lists into
-  smaller customer batches. Sheet counts assume each file starts on a new sheet and the printer
+  smaller customer batches. PDF pages per copy and totals across all copies are labeled separately;
+  an odd two-sided copy adds a billable blank back. The sheet ranges exclude the list itself.
+  Sheet counts assume each file starts on a new sheet and the printer
   honors the requested copies and one-/two-sided settings. External print jobs or printer/driver
   settings can affect physical output; check the pile before stapling.
 - The printer list at the top shows only printers that are available and not hidden; disconnected
@@ -51,7 +57,9 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
   printer and hidden printers are saved on PC 1 in `queue.db`. The app never switches to another
   printer by itself: with no default set, or when the chosen printer becomes unavailable or hidden,
   printing is disabled until a printer is picked. Printing on a printer other than the default asks
-  for confirmation. A pick made at the top lasts until the page is reloaded.
+  for confirmation. The list at the top is for status only. A pick made with a customer's **▾**
+  applies to that customer's batch, per-file prints and stapling list, does not change the saved
+  default, and lasts until the default is changed or the page is reloaded.
 - The "Done" tab lists customers by their latest send to the printer, newest first (customers sent
   before send times were recorded come last). "Sent" means the job was handed to the printer, not
   that paper came out.
