@@ -145,7 +145,7 @@ test('server creates the full schema in a clean runtime directory', { timeout: 3
   const db = new DatabaseSync(path.join(dir, 'queue.db'));
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
     .all().map((row) => row.name);
-  assert.deepEqual(tables, ['batches', 'covers', 'files', 'settings']);
+  assert.deepEqual(tables, ['batches', 'covers', 'files', 'intake_received', 'settings']);
   const columns = (table) => db.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name);
   assert.deepEqual(columns('batches'), ['id', 'customer', 'pos']);
   assert.deepEqual(columns('covers'), ['batch', 'printer', 'id', 'status']);

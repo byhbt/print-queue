@@ -17,6 +17,8 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
 - The admin can:
   - drop (or pick) PDF files in the "New customer" section to create a new customer; the name is
     optional (unnamed customers are numbered). Nothing prints until the Print button is pressed.
+  - use Windows Explorer **Send to → Print Queue** on PC 1 to add PDFs to the queue as a pending
+    customer; nothing prints until the Print button is pressed
   - drop files onto a customer card (or use "Add files") to add to that customer
   - set copies, orientation and duplex (1-sided / 2-sided) per file before printing; new
     uploads default to portrait and 2-sided, without changing settings on existing files
@@ -83,6 +85,39 @@ increasing order without repeats or overlaps (`3,1`, `5-3` and `1-3,3` are rejec
 past the end). While the box holds an invalid value, that file cannot be printed. Only the selected
 pages count towards price, blank backs, sheets and the stapling list. Two-sided printing treats the
 selection as one continuous document, so `1,3` prints page 3 on the back of page 1.
+
+### Windows Send to
+
+On PC 1, run `install-send-to.bat` once from the installed app folder for the current Windows user.
+Start Print Queue, then in Explorer select PDF files, right-click and choose **Send to → Print
+Queue** (on Windows 11, choose **Show more options** first). The files passed to the helper in one
+go become one new pending customer (numbered like any unnamed customer), with the usual defaults:
+portrait, 2-sided, 1 copy. The queue then opens in the browser. **Nothing is printed** until you
+press PRINT. Files are listed in name order.
+
+The installer, the right-click shortcut and the helper have **not yet been tested on Windows**
+(Windows PowerShell 5.1). Try it with a few test files first.
+
+- Each run of the helper makes its own customer. Whether Explorer passes a whole multiple selection
+  to one run is unverified, so one customer is not guaranteed: check the queue after sending. If a
+  selection was split into several customers, delete them and drop the files onto the page instead.
+- Very large selections can exceed the Windows command-line length limit (the longer the folder
+  path and file names, the fewer files fit), and Windows may then refuse to start the helper. Send
+  fewer files, or drop them onto the page.
+- Only PDFs up to 100 MiB each, at most 500. If any file is not one, or cannot be copied or read,
+  **nothing** from that selection is added and a message says why. Original files are never changed.
+- If Print Queue is not running, a message says so and nothing is kept waiting; start it and send
+  the files again.
+- If the message says the result is unknown (for example the server stopped answering), check the
+  queue before sending the same files again, to avoid a duplicate customer.
+
+This works only on PC 1, where the server runs, on the default port 3000; other LAN computers cannot
+use it. During a send the PDFs are briefly copied into `.sendto-intake` in the app folder, which
+must be writable. A copy is normally removed immediately, but can remain after an unknown result or
+an interrupted send. Those copies are customer data and are never imported later by themselves;
+delete leftovers as part of normal shop cleanup. No folder is monitored.
+If the app is moved, run the installer again; delete `Print Queue.lnk` from the current user's
+`shell:sendto` folder to uninstall the shortcut.
 
 ### Printing modes
 

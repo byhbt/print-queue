@@ -1,5 +1,6 @@
 /uploads/
 /.print-runtime/
+/.sendto-intake/
 /queue.db
 /queue.db-journal
 /queue.db-shm
