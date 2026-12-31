@@ -17,6 +17,8 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
 - The admin can:
   - drop (or pick) PDF files in the "New customer" section to create a new customer; the name is
     optional (unnamed customers are numbered). Nothing prints until the Print button is pressed.
+  - use Windows Explorer **Send to → Print Queue** on PC 1 to add PDFs to the queue as a pending
+    customer; nothing prints until the Print button is pressed
   - drop files onto a customer card (or use "Add files") to add to that customer
   - set copies, orientation and duplex (1-sided / 2-sided) per file before printing; new
     uploads default to portrait and 2-sided, without changing settings on existing files
@@ -27,21 +29,23 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
   - print the stapling list before a customer's files (ticked automatically when the batch print has
     more than one file and nothing from that customer is still printing; the operator's own tick or
     untick is kept until the page is reloaded): a separate one-sided sheet is
-    sent first, with a Vietnamese table of the queued files in order, copies, orientation, print
-    sides, blank and billable sides, physical sheets and sheet ranges for stapling. It also shows the
+    sent first, with a Vietnamese table of queued files in order, selected PDF pages per copy,
+    copies, physical sheets per copy and in total, orientation, print sides and blank sides.
+    The table's total row shows physical document sheets, excluding the list. It also shows the
     date and time it was sent to print ("Ngày giờ gửi in", PC 1's clock at the PRINT press), which is
     not proof of when, or whether, the paper came out
   - under "Settings": choose the default printer and hide printers that are not used
   - stop a batch that is waiting to print, or send a finished batch back to the queue
   - reorder batches ("Serve first"; "Later" is under "More")
   - delete a file or an entire batch (both ask for confirmation)
-  - under "Settings": change the price per page, or add a customer without files
+  - under "Settings": change the price per sheet, or add a customer without files
 - Jobs are dispatched automatically: once a file is marked `waiting`, the server sends it to the
   assigned printer as soon as that printer is idle (its Windows print queue is empty).
-- A live price estimate (billable pages × price-per-page) is shown per batch; the price per page is
-  editable and remembered in the browser via `localStorage`. Billable pages are selected pages × copies,
-  plus one blank page per copy for each 2-sided file with an odd page count (11 pages are billed as
-  12). The added pages are shown separately.
+- A live price estimate (physical sheets × price per sheet) is shown per batch; the price is editable
+  and remembered in the browser via `localStorage`. **The existing saved price is now interpreted per
+  sheet, rather than per printed side**; verify it in Settings after upgrading. A two-sided 11-page
+  file uses 6 sheets per copy (11 PDF pages plus one blank back); a one-sided 11-page copy uses 11
+  sheets. Two duplex copies at 300 đ per sheet cost 12 × 300 = 3,600 đ.
 - The optional list costs one extra physical sheet, **excluded from the displayed estimate**.
   The operator decides how to handle that cost. It is not included in customer file totals.
 - A list covers only the `new` files queued by that batch print, not previous or future prints.
@@ -51,8 +55,9 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
   print after Stop. The app cannot cancel or verify paper already in the printer.
 - Lists use a system Unicode font (Arial on Windows). Unsupported characters or a list that does
   not fit on one legible page are reported before anything is queued; split large lists into
-  smaller customer batches. PDF pages per copy and totals across all copies are labeled separately;
-  an odd two-sided copy adds a billable blank back. The sheet ranges exclude the list itself.
+  smaller customer batches. PDF pages per copy, physical sheets per copy and total sheets across
+  all copies are labeled separately; an odd two-sided copy adds a blank back. Sheet totals exclude
+  the list itself.
   Sheet counts assume each file starts on a new sheet and the printer
   honors the requested copies and one-/two-sided settings. External print jobs or printer/driver
   settings can affect physical output; check the pile before stapling.
@@ -72,13 +77,47 @@ network ("PC 2", etc.) can open the same page in a browser to see the queue stat
 
 ### Page ranges
 
-Every file prints all its pages by default. "Choose pages…" on a file opens a "Pages" box, and
-"Print all pages" clears it. The selection is saved with the file and editable only while it is not
+Every file prints all its pages by default. Ticking "Print only some pages" on a file shows a
+"Pages" box; unticking it goes back to all pages. While ticked, an empty box blocks printing. The
+selection is saved with the file and editable only while it is not
 printing. Use page numbers and ranges separated by commas, within the file's page count, in
 increasing order without repeats or overlaps (`3,1`, `5-3` and `1-3,3` are rejected, as are pages
 past the end). While the box holds an invalid value, that file cannot be printed. Only the selected
 pages count towards price, blank backs, sheets and the stapling list. Two-sided printing treats the
 selection as one continuous document, so `1,3` prints page 3 on the back of page 1.
+
+### Windows Send to
+
+On PC 1, run `install-send-to.bat` once from the installed app folder for the current Windows user.
+Start Print Queue, then in Explorer select PDF files, right-click and choose **Send to → Print
+Queue** (on Windows 11, choose **Show more options** first). The files passed to the helper in one
+go become one new pending customer (numbered like any unnamed customer), with the usual defaults:
+portrait, 2-sided, 1 copy. The queue then opens in the browser. **Nothing is printed** until you
+press PRINT. Files are listed in name order.
+
+The installer, the right-click shortcut and the helper have **not yet been tested on Windows**
+(Windows PowerShell 5.1). Try it with a few test files first.
+
+- Each run of the helper makes its own customer. Whether Explorer passes a whole multiple selection
+  to one run is unverified, so one customer is not guaranteed: check the queue after sending. If a
+  selection was split into several customers, delete them and drop the files onto the page instead.
+- Very large selections can exceed the Windows command-line length limit (the longer the folder
+  path and file names, the fewer files fit), and Windows may then refuse to start the helper. Send
+  fewer files, or drop them onto the page.
+- Only PDFs up to 100 MiB each, at most 500. If any file is not one, or cannot be copied or read,
+  **nothing** from that selection is added and a message says why. Original files are never changed.
+- If Print Queue is not running, a message says so and nothing is kept waiting; start it and send
+  the files again.
+- If the message says the result is unknown (for example the server stopped answering), check the
+  queue before sending the same files again, to avoid a duplicate customer.
+
+This works only on PC 1, where the server runs, on the default port 3000; other LAN computers cannot
+use it. During a send the PDFs are briefly copied into `.sendto-intake` in the app folder, which
+must be writable. A copy is normally removed immediately, but can remain after an unknown result or
+an interrupted send. Those copies are customer data and are never imported later by themselves;
+delete leftovers as part of normal shop cleanup. No folder is monitored.
+If the app is moved, run the installer again; delete `Print Queue.lnk` from the current user's
+`shell:sendto` folder to uninstall the shortcut.
 
 ### Printing modes
 

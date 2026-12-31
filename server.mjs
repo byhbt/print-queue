@@ -1,6 +1,6 @@
 // Run: node server.mjs   (PC 1: http://localhost:3000)
 import { createServer } from 'node:http';
-import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync, lstatSync, openSync, closeSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { networkInterfaces } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
@@ -13,6 +13,7 @@ import { makeCover } from './cover.mjs';
 import { parsePages, printOptions } from './print-options.mjs';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const files = path.join(root, 'uploads');
+const intake = path.join(root, '.sendto-intake');
 mkdirSync(files, { recursive: true });
 const db = new DatabaseSync(path.join(root, 'queue.db'));
 db.exec(`CREATE TABLE IF NOT EXISTS batches(id TEXT PRIMARY KEY, customer TEXT, pos REAL);
@@ -27,6 +28,7 @@ if (!columns.includes('copies')) db.exec('ALTER TABLE files ADD COLUMN copies IN
 if (!columns.includes('sent_at')) db.exec('ALTER TABLE files ADD COLUMN sent_at INT');
 if (!columns.includes('page_range')) db.exec('ALTER TABLE files ADD COLUMN page_range TEXT');
 db.exec('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT)');
+db.exec('CREATE TABLE IF NOT EXISTS intake_received(id TEXT PRIMARY KEY, batch TEXT NOT NULL)');
 const getSetting = (key) => all('SELECT value FROM settings WHERE key=?', key)[0]?.value;
 const setSetting = (key, value) => run('INSERT OR REPLACE INTO settings VALUES(?,?)', key, value);
 const hiddenPrinters = () => JSON.parse(getSetting('hiddenPrinters') ?? '[]');
@@ -178,6 +180,64 @@ function removeFile(id) {
   run('DELETE FROM files WHERE id=?', id);
 }
 
+// unnamed customers get a number ('#3'), which the page shows in the chosen language
+const nextNumber = () => '#' + (1 + (all("SELECT MAX(CAST(substr(customer,2) AS INT)) AS n FROM batches WHERE customer GLOB '#[0-9]*'")[0].n ?? 0));
+const intakeId = (id) => /^[0-9a-f]{32}$/.test(id);
+function intakeFiles(id) {
+  if (!intakeId(id)) throw new Error('Invalid intake bundle.');
+  const dir = path.join(intake, id);
+  if (!lstatSync(dir).isDirectory()) throw new Error('Invalid intake bundle.');
+  const manifest = JSON.parse(readFileSync(path.join(dir, 'manifest.json'), 'utf8').replace(/^\uFEFF/, ''));
+  if (!Array.isArray(manifest.files) || !manifest.files.length || manifest.files.length > 500) throw new Error('Invalid intake bundle.');
+  return manifest.files.map((name, i) => {
+    if (typeof name !== 'string' || !name || name.length > 255 || /[\\/\u0000-\u001f]/.test(name) || !/\.pdf$/i.test(name)) throw new Error('Invalid intake bundle.');
+    const file = path.join(dir, `${i}.pdf`);
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.size > 100 * 1024 * 1024) throw new Error('Invalid intake bundle.');
+    return { name, file };
+  });
+}
+const importing = new Map();
+// the helper retries with the same bundle id, which must never create a second customer
+function importIntake(id) {
+  if (!intakeId(id)) throw new Error('Invalid intake bundle.');
+  const [received] = all('SELECT batch FROM intake_received WHERE id=?', id);
+  if (received) return { id: received.batch };
+  if (!importing.has(id)) importing.set(id, addBundle(id).finally(() => importing.delete(id)));
+  return importing.get(id);
+}
+async function addBundle(id) {
+  const selected = intakeFiles(id);
+  const batch = randomUUID(), saved = [];
+  const rows = [];
+  try {
+    for (const f of selected) {
+      const data = readFileSync(f.file);
+      let pages;
+      try { pages = (await PDFDocument.load(data, { ignoreEncryption: true })).getPageCount(); }
+      catch { throw new Error(f.name + ' is not a readable PDF.'); }
+      const id = randomUUID();
+      const fd = openSync(pdfPath(id), 'wx');
+      saved.push(id);
+      try { writeFileSync(fd, data); } finally { closeSync(fd); }
+      rows.push({ id, name: f.name, pages });
+    }
+    db.exec('BEGIN');
+    try {
+      run('INSERT INTO batches VALUES(?,?,?)', batch, nextNumber(), Date.now());
+      for (const f of rows) run("INSERT INTO files(id,batch,name,pages,orient,duplex) VALUES(?,?,?,?,'portrait',1)", f.id, batch, f.name, f.pages);
+      run('INSERT INTO intake_received VALUES(?,?)', id, batch);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+  } catch (e) {
+    for (const f of saved) rmSync(pdfPath(f), { force: true });
+    throw e;
+  }
+  try { rmSync(path.join(intake, id), { recursive: true }); }
+  catch (e) { console.error('Cannot remove imported Send to copy:', e.message); }
+  return { id: batch };
+}
+
 // `seen` holds the ranges the page showed, so a selection that failed to save never prints
 function checkPages(rows, seen) {
   for (const f of rows) {
@@ -281,11 +341,12 @@ createServer(async (req, res) => {
       return send(404, { error: 'Not found' });
     }
     if (!req.headers['x-app']) return send(403, { error: 'Forbidden' });
+    if (url.pathname === '/intake' && admin) {
+      return send(200, await importIntake(JSON.parse(await body(req, 10000)).id));
+    }
     if (url.pathname === '/batch') {
       const id = randomUUID();
-      // unnamed customers get a number ('#3'), which the page shows in the chosen language
-      const customer = (url.searchParams.get('customer') ?? '').trim().slice(0, 80)
-        || '#' + (1 + (all("SELECT MAX(CAST(substr(customer,2) AS INT)) AS n FROM batches WHERE customer GLOB '#[0-9]*'")[0].n ?? 0));
+      const customer = (url.searchParams.get('customer') ?? '').trim().slice(0, 80) || nextNumber();
       run('INSERT INTO batches VALUES(?,?,?)', id, customer, Date.now());
       return send(200, { id });
     }

@@ -6,22 +6,21 @@ import { parsePages } from './print-options.mjs';
 
 export function coverRows(files) {
   if (files.some((f) => !Number.isSafeInteger(f.pages) || f.pages < 1)) throw new Error('Cover cannot list an empty PDF.');
-  let next = 1;
   return files.map((f, i) => {
     const selection = parsePages(f.page_range, f.pages);
     if (!selection) throw new Error('Invalid page range.');
     const { range, count: pages } = selection;
     const real = pages * f.copies;
     const blank = f.duplex && pages % 2 ? f.copies : 0;
-    const sheets = (f.duplex ? Math.ceil(pages / 2) : pages) * f.copies;
+    const perCopy = f.duplex ? Math.ceil(pages / 2) : pages;
+    const sheets = perCopy * f.copies;
     const row = {
       // the space after each comma lets a long list wrap between numbers, not inside one
-      cells: [String(i + 1), range ? [f.name, 'Chỉ in trang: ' + range.replaceAll(',', ', ')] : f.name, String(pages), String(f.copies),
-        f.orient === 'landscape' ? 'Ngang' : 'Dọc', f.duplex ? '2 mặt' : '1 mặt',
-        String(blank), String(real + blank), String(sheets), `${next}–${next + sheets - 1}`],
+      cells: [String(i + 1), range ? [f.name, 'Chỉ in trang: ' + range.replaceAll(',', ', ')] : f.name,
+        String(pages), String(f.copies), String(perCopy), String(sheets), String(blank),
+        f.orient === 'landscape' ? 'Ngang' : 'Dọc', f.duplex ? '2 mặt' : '1 mặt'],
       real, blank, billable: real + blank, sheets,
     };
-    next += sheets;
     return row;
   });
 }
@@ -31,10 +30,10 @@ export function coverLayout(customer, files, font, face, now = new Date()) {
   const rows = coverRows(files);
   const width = 595.28, height = 841.89, left = 30, right = width - 30;
   const size = 9.5, leading = 12.5, padding = 4;
-  const widths = [25, 185, 40, 36, 45, 39, 37, 44, 40, right - left - 491];
+  const widths = [25, 186.28, 46, 36, 49, 46, 49, 52, 46];
   const headers = [
-    ['Số', 'TT'], ['Tên tệp'], ['Trang', 'PDF', '/ bản'], ['Số', 'bản'], ['Hướng'], ['In'],
-    ['Mặt', 'trắng'], ['Mặt tính', 'tiền'], ['Tờ', 'giấy'], ['Thứ tự', 'tờ'],
+    ['Số', 'TT'], ['Tên tệp'], ['Trang', 'PDF', '/ bản'], ['Số', 'bản'], ['Tờ giấy', '/ bản'],
+    ['Tờ', 'giấy'], ['Mặt', 'trắng'], ['Hướng'], ['In'],
   ];
   const texts = [], boxes = [];
   const normalize = (value) => {
@@ -74,14 +73,11 @@ export function coverLayout(customer, files, font, face, now = new Date()) {
       y -= step;
     }
   };
-  // local time of the print server, taken when the job is submitted (not when paper comes out);
-  // it shares the title line so it costs no table space
+  // local time of the print server, taken when the job is submitted (not when paper comes out)
   const two = (n) => String(n).padStart(2, '0');
   const sent = `Ngày giờ gửi in: ${two(now.getDate())}/${two(now.getMonth() + 1)}/${now.getFullYear()} ${two(now.getHours())}:${two(now.getMinutes())}`;
-  texts.push({ text: normalize(sent), x: right - font.widthOfTextAtSize(sent, size), y, size });
-  line('DANH SÁCH ĐÓNG GÁY', 15, 21);
   line('Khách: ' + customer, 11, 16);
-  line('Xếp theo thứ tự gửi in; mỗi tệp bắt đầu từ một tờ mới.');
+  line(sent);
   y -= 5;
   const tableRow = (cells, header = false) => {
     const wrapped = cells.map((cell, i) => (Array.isArray(cell) ? cell : [cell])
@@ -101,14 +97,11 @@ export function coverLayout(customer, files, font, face, now = new Date()) {
   };
   tableRow(headers, true);
   for (const row of rows) tableRow(row.cells);
-  y -= 16;
   const total = rows.reduce((a, r) => ({
     real: a.real + r.real, blank: a.blank + r.blank,
     billable: a.billable + r.billable, sheets: a.sheets + r.sheets,
   }), { real: 0, blank: 0, billable: 0, sheets: 0 });
-  line(`Tổng: ${total.real} trang PDF + ${total.blank} mặt trắng = ${total.billable} mặt tính tiền; ${total.sheets} tờ giấy.`, 10, 15);
-  line('Trang PDF/bản là số trang được in; các cột trắng, tính tiền và tờ giấy tính tất cả các bản.');
-  line('Thứ tự tờ không tính tờ danh sách này. Kiểm tra chồng giấy trước khi đóng gáy.');
+  tableRow(['', ['Tổng tờ tài liệu', '(không tính tờ này)'], '', '', '', String(total.sheets), '', '', '']);
   if (y < 30) throw new Error('Cover does not fit on one page.');
   return { texts, boxes, rows, total, width, height };
 }

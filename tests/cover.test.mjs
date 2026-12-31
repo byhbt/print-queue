@@ -23,9 +23,9 @@ test('Vietnamese table accounts for each file and copy', async () => {
   assert.deepEqual(rows.map((r) => [r.real, r.blank, r.billable, r.sheets]), [
     [22, 2, 24, 12], [12, 0, 12, 6], [6, 0, 6, 6],
   ]);
-  assert.deepEqual(rows[0].cells, ['1', 'Tài liệu.pdf', '11', '2', 'Ngang', '2 mặt', '2', '24', '12', '1–12']);
-  assert.equal(rows[1].cells[9], '13–18');
-  assert.equal(rows[2].cells[9], '19–24');
+  assert.deepEqual(rows[0].cells, ['1', 'Tài liệu.pdf', '11', '2', '6', '12', '2', 'Ngang', '2 mặt']);
+  assert.deepEqual(rows[1].cells.slice(2), ['4', '3', '2', '6', '0', 'Dọc', '2 mặt']);
+  assert.deepEqual(rows[2].cells.slice(2), ['3', '2', '3', '6', '0', 'Dọc', '1 mặt']);
   const cover = await PDFDocument.load(await makeCover('Nguyễn Văn A', files));
   assert.equal(cover.getPageCount(), 1);
 });
@@ -35,23 +35,24 @@ test('the stapling list counts and names only the selected pages', () => {
   const [odd, even, one] = coverRows([
     { ...f, page_range: '1,3-4' }, { ...f, page_range: '2-3' }, { ...f, page_range: '1,3-4', duplex: 0 },
   ]);
-  assert.deepEqual([odd.real, odd.blank, odd.billable, odd.sheets, odd.cells[2], odd.cells[9]], [6, 2, 8, 4, '3', '1–4']);
-  assert.deepEqual([even.real, even.blank, even.billable, even.sheets, even.cells[9]], [4, 0, 4, 2, '5–6']);
-  assert.deepEqual([one.real, one.blank, one.sheets], [6, 0, 6]);
+  assert.deepEqual([odd.real, odd.blank, odd.billable, odd.sheets, odd.cells[2], odd.cells[4], odd.cells[5]], [6, 2, 8, 4, '3', '2', '4']);
+  assert.deepEqual([even.real, even.blank, even.billable, even.sheets, even.cells[4], even.cells[5]], [4, 0, 4, 2, '1', '2']);
+  assert.deepEqual([one.real, one.blank, one.sheets, one.cells[4]], [6, 0, 6, '3']);
   assert.deepEqual(odd.cells[1], ['Chọn.pdf', 'Chỉ in trang: 1, 3-4']);
   assert.throws(() => coverRows([{ ...f, page_range: '12' }]), /Invalid page range/);
 });
 
-test('the guide shows the local time it was sent to print, on the title line', async () => {
+test('the guide shows the local print submission time below the customer', async () => {
   const font = { widthOfTextAtSize: (text, size) => [...text].length * size * 0.5 };
   const face = { hasGlyphForCodePoint: () => true };
   const files = [{ name: 'Tài liệu.pdf', pages: 2, copies: 1, duplex: 1, orient: 'portrait' }];
   const sent = new Date(2026, 0, 5, 9, 7);
   const { texts, width } = coverLayout('Nguyễn Văn A', files, font, face, sent);
   const stamp = texts.find((t) => t.text === 'Ngày giờ gửi in: 05/01/2026 09:07');
-  const title = texts.find((t) => t.text === 'DANH SÁCH ĐÓNG GÁY');
-  assert.equal(stamp.y, title.y);
-  assert(stamp.x > title.x + font.widthOfTextAtSize(title.text, title.size));
+  const customer = texts.find((t) => t.text === 'Khách: Nguyễn Văn A');
+  assert(stamp.y < customer.y);
+  assert.equal(stamp.x, customer.x);
+  assert(!texts.some((t) => /DANH SÁCH ĐÓNG GÁY|Xếp theo thứ tự gửi in/.test(t.text)));
   assert(stamp.x + font.widthOfTextAtSize(stamp.text, stamp.size) <= width - 30);
   assert.equal((await PDFDocument.load(await makeCover('Nguyễn Văn A', files, sent))).getPageCount(), 1);
 });
@@ -62,18 +63,45 @@ test('table wraps full names without overlap and rejects overflow', async () => 
   const name = 'Tài liệu tiếng Việt ' + 'rất dài '.repeat(15) + 'cuối.pdf';
   const files = [{ name, pages: 11, copies: 1, duplex: 1, orient: 'landscape' }];
   const layout = coverLayout('Nguyễn Văn A', files, font, face);
-  const cell = layout.boxes[11];
+  assert.deepEqual(layout.boxes.filter((b) => b.header).length, 9);
+  const header = layout.texts.filter((t) => t.y < layout.boxes[0].y + layout.boxes[0].height && t.y > layout.boxes[0].y).map((t) => t.text);
+  assert.deepEqual(header, ['Số', 'TT', 'Tên tệp', 'Trang', 'PDF', '/ bản', 'Số', 'bản', 'Tờ giấy', '/ bản', 'Tờ', 'giấy', 'Mặt', 'trắng', 'Hướng', 'In']);
+  const cell = layout.boxes[10];
   const nameLines = layout.texts.filter((t) => t.x === cell.x + 4 && t.y > cell.y && t.y < cell.y + cell.height);
   assert(nameLines.length > 1);
   assert.equal(nameLines.map((t) => t.text).join(''), name);
   assert(nameLines.every((t) => t.y >= cell.y + 4 && t.x + font.widthOfTextAtSize(t.text, t.size) <= cell.x + cell.width - 4));
   assert(nameLines.every((t, i) => i === 0 || nameLines[i - 1].y - t.y >= 12.5));
-  assert(layout.texts.some((t) => t.text.includes('11 trang PDF + 1 mặt trắng = 12 mặt tính tiền; 6 tờ giấy.')));
   assert.equal((await PDFDocument.load(await makeCover('Nguyễn Văn A', files))).getPageCount(), 1);
   await assert.rejects(makeCover('A', Array.from({ length: 60 }, () => files[0])), /does not fit/);
+  assert.equal((await PDFDocument.load(await makeCover('A', [{ ...files[0], copies: 999 }]))).getPageCount(), 1);
   await assert.rejects(makeCover('A', [{ ...files[0], name: 'dài'.repeat(2000) }]), /does not fit/);
   await assert.rejects(makeCover('A', [{ ...files[0], name: 'bad\nname.pdf' }]), /unsupported characters/);
   await assert.rejects(makeCover('A', [{ ...files[0], pages: 0 }]), /empty PDF/);
+});
+
+test('guide shows physical sheets per copy and totals document sheets inside the table', () => {
+  const font = { widthOfTextAtSize: (text, size) => [...text].length * size * 0.5 };
+  const face = { hasGlyphForCodePoint: () => true };
+  const file = { name: 'Mẫu.pdf', pages: 11, copies: 2, duplex: 1, orient: 'portrait' };
+  const layout = (files) => coverLayout('Khách mẫu', files, font, face);
+  const checkTotal = (guide, expected) => {
+    const cells = guide.boxes.slice(-9);
+    const inside = (t, cell) => t.x >= cell.x && t.x < cell.x + cell.width && t.y > cell.y && t.y < cell.y + cell.height;
+    assert(guide.texts.some((t) => t.text === 'Tổng tờ tài liệu' && inside(t, cells[1])));
+    assert(guide.texts.some((t) => t.text === '(không tính tờ này)' && inside(t, cells[1])));
+    assert(guide.texts.some((t) => t.text === String(expected) && inside(t, cells[5])));
+    assert(!guide.texts.some((t) => t.y < cells[0].y));
+    assert(!guide.texts.some((t) => /^(Tổng:|Tiền in:)/.test(t.text)));
+  };
+  const odd = layout([file]);
+  assert.equal(odd.rows[0].cells[4], '6');
+  assert.equal(odd.rows[0].cells[5], '12');
+  assert(!odd.texts.some((t) => /Bản [12]:/.test(t.text)));
+  checkTotal(odd, 12);
+  const mixed = layout([file, { ...file, page_range: '2-3', copies: 3 }, { ...file, duplex: 0, page_range: '1,3-4', copies: 2 }]);
+  assert.equal(mixed.total.sheets, 21);
+  checkTotal(mixed, 21);
 });
 
 test('server creates the full schema in a clean runtime directory', { timeout: 30000 }, async (t) => {
@@ -117,7 +145,7 @@ test('server creates the full schema in a clean runtime directory', { timeout: 3
   const db = new DatabaseSync(path.join(dir, 'queue.db'));
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
     .all().map((row) => row.name);
-  assert.deepEqual(tables, ['batches', 'covers', 'files', 'settings']);
+  assert.deepEqual(tables, ['batches', 'covers', 'files', 'intake_received', 'settings']);
   const columns = (table) => db.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name);
   assert.deepEqual(columns('batches'), ['id', 'customer', 'pos']);
   assert.deepEqual(columns('covers'), ['batch', 'printer', 'id', 'status']);
